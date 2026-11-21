@@ -24,7 +24,7 @@
     `java.version` property -->
     <java.version>25</java.version>
 
-    <spring.boot.version>4.1.2</spring.boot.version>
+    <spring.boot.version>4.2.0</spring.boot.version>
     <!-- Spring AI version -->
     <spring.ai.version>2.0.1</spring.ai.version>
     <!-- Must match the openai-java-core that spring-ai-openai resolves -->

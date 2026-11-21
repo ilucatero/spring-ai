@@ -1,6 +1,5 @@
 package com.ilucatero.springai.chat_cs_adv.app.service;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
