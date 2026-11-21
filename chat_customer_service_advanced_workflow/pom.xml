@@ -44,6 +44,12 @@
       <artifactId>spring-boot-starter-thymeleaf</artifactId>
     </dependency>
 
+    <dependency>
+      <groupId>com.ilucatero.spring-ai</groupId>
+      <artifactId>chat_customer_service_advanced_rag</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
     <!-- Test depdencies -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
