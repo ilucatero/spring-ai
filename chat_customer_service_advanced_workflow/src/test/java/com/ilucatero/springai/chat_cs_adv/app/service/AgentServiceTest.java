@@ -89,6 +89,8 @@ class AgentServiceTest {
                 .thenThrow(new IllegalArgumentException("Invalid confirmation"));
 
         var knowledgeService = mock(KnowledgeService.class);
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("");
 
         agentService = new AgentService(
                 chatClientBuilder,

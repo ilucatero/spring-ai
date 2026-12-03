@@ -7,6 +7,7 @@ import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeIngestionService;
 import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeManifestService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeContextBuilder;
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeRelevanceService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
 
 @Configuration
@@ -17,7 +18,8 @@ import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
                 KnowledgeSearchService.class,
                 KnowledgeContextBuilder.class,
                 KnowledgeService.class,
-                KnowledgeManifestService.class
+                KnowledgeManifestService.class,
+                KnowledgeRelevanceService.class
 })
 public class RagAllConfiguration {
 

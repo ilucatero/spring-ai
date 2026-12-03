@@ -30,6 +30,9 @@ class KnowledgeRetrievalEvaluationTest {
     @Qualifier("googleGenAiTextEmbedding")
     private EmbeddingModel embeddingModel;
 
+    @Autowired
+    private KnowledgeRelevanceService relevanceService;
+
     private KnowledgeSearchService searchService;
 
     @BeforeEach
@@ -125,9 +128,18 @@ class KnowledgeRetrievalEvaluationTest {
                     "Source: %s | Score: %.4f%n",
                     result.document().getMetadata().get("source"),
                     result.score()));
+
+            var relevantResults = results.stream()
+                    .filter(result -> relevanceService.isRelevant(question, result.document().getText()))
+                    .toList();
+
+            assertThat(relevantResults)
+                    .as("No relevant document should be found for: %s", question)
+                    .isEmpty();
         }
     }
 
+    @SuppressWarnings("null")
     @Test
     void shouldEvaluateRelevantDocumentScores() {
 
@@ -147,7 +159,16 @@ class KnowledgeRetrievalEvaluationTest {
                     evaluationCase.question(),
                     evaluationCase.expectedSource(),
                     expectedResult.map(KnowledgeSearchResult::score).orElse(0.0));
+
+            assertThat(expectedResult)
+                    .as("Expected document: %s", evaluationCase.expectedSource())
+                    .isPresent();
+
+            assertThat(expectedResult.get().score())
+                    .as("Score for %s", evaluationCase.expectedSource())
+                    .isGreaterThanOrEqualTo(0.60);
         }
+
     }
 
     @Test
@@ -178,7 +199,7 @@ class KnowledgeRetrievalEvaluationTest {
 
         assertThat(recallAt3)
                 .as("Recall@3 should be at least 80%%")
-                .isGreaterThanOrEqualTo(0.80);
+                .isGreaterThanOrEqualTo(0.90);
     }
 
     @Test

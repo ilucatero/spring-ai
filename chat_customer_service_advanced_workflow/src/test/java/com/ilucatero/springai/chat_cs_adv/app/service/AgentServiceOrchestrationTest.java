@@ -66,6 +66,10 @@ class AgentServiceOrchestrationTest {
 
         cancellationWorkflowService = mock(OrderCancellationWorkflowService.class);
 
+        knowledgeService = mock(KnowledgeService.class);
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("");    
+
     }
 
     @Test
