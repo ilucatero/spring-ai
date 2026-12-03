@@ -31,7 +31,14 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(properties = "spring.ai.mcp.client.enabled=false")
+@SpringBootTest(properties = {
+        "spring.ai.mcp.client.enabled=false",
+        "spring.datasource.url=jdbc:h2:mem:agent-service-it;DB_CLOSE_DELAY=-1",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+})
 @Import(AgentServiceIT.NoMcpServerConfiguration.class)
 class AgentServiceIT {
 

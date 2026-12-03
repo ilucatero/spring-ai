@@ -7,6 +7,8 @@
       "default": true
     }
   ],
+  "java.test.log.level": "info",
+  "java.test.report.showAfterExecution": "always",
   "maven.terminal.favorites": [
     {
       "command": "clean"

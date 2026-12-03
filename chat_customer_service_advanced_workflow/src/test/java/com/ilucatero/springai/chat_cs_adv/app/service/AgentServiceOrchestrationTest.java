@@ -30,6 +30,7 @@ import com.ilucatero.springai.chat_cs_adv.app.support.ScriptedChatModel;
 import com.ilucatero.springai.chat_cs_adv.app.support.ScriptedChatResponses;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderDeliveranceTool;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderStatusTool;
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 
 class AgentServiceOrchestrationTest {
 
@@ -41,6 +42,7 @@ class AgentServiceOrchestrationTest {
     OrderToolSet orderToolSet;
     OrderCancellationWorkflowService cancellationWorkflowService;
     IntentService intentService;
+    KnowledgeService knowledgeService;
 
     @BeforeEach
     void setUp() {
@@ -219,7 +221,8 @@ class AgentServiceOrchestrationTest {
                 orderToolSet,
                 mcpTools,
                 intentService,
-                cancellationWorkflowService);
+                cancellationWorkflowService,
+                knowledgeService);
     }
 
 }

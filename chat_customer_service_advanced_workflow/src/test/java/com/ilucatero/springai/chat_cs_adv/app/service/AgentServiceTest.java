@@ -35,6 +35,7 @@ import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderDeliveranceTool;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderStatusTool;
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 
 class AgentServiceTest {
 
@@ -80,11 +81,14 @@ class AgentServiceTest {
                 DeliveryAssessmentService);
 
         var intentService = mock(IntentService.class);
-        when(intentService.detectIntent(anyString(), anyList())).thenReturn(new UserIntent(IntentType.GENERAL_QUESTION, null, null));
+        when(intentService.detectIntent(anyString(), anyList()))
+                .thenReturn(new UserIntent(IntentType.GENERAL_QUESTION, null, null));
 
         var cancellationWorkflowService = mock(OrderCancellationWorkflowService.class);
         when(cancellationWorkflowService.getConfirmation(anyString(), anyString()))
                 .thenThrow(new IllegalArgumentException("Invalid confirmation"));
+
+        var knowledgeService = mock(KnowledgeService.class);
 
         agentService = new AgentService(
                 chatClientBuilder,
@@ -94,7 +98,8 @@ class AgentServiceTest {
                 new OrderToolSet(toolExecutionRecorder, orderStatusTool, orderDeliveranceTool),
                 mcpToolRegistry,
                 intentService,
-                cancellationWorkflowService);
+                cancellationWorkflowService,
+                knowledgeService);
 
     }
 

@@ -1,0 +1,24 @@
+package com.ilucatero.springai.chat_cs_adv_rag.config;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
+import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeIngestionService;
+import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeManifestService;
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeContextBuilder;
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
+
+@Configuration
+@Import({
+                RagVectorStoreConfiguration.class,
+                RagChunkingConfiguration.class,
+                KnowledgeIngestionService.class,
+                KnowledgeSearchService.class,
+                KnowledgeContextBuilder.class,
+                KnowledgeService.class,
+                KnowledgeManifestService.class
+})
+public class RagAllConfiguration {
+
+}
