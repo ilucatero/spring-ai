@@ -23,6 +23,8 @@ import com.ilucatero.springai.chat_cs_adv_rag.config.RagChunkingConfiguration;
 import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeIngestionService;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
+import java.util.function.Function;
+
 @SpringBootTest(classes = RagTestConfiguration.class)
 class KnowledgeRetrievalEvaluationTest {
 
@@ -32,7 +34,10 @@ class KnowledgeRetrievalEvaluationTest {
 
     @Autowired
     private KnowledgeRelevanceService relevanceService;
+    @Autowired
+    private KnowledgeRerankingService rerankingService;
 
+    private HybridKnowledgeSearchService hybridSearchService;
     private KnowledgeSearchService searchService;
 
     @BeforeEach
@@ -46,7 +51,18 @@ class KnowledgeRetrievalEvaluationTest {
 
         ingestionService.ingestDocuments();
 
+        // vector search service
         searchService = new KnowledgeSearchService(vectorStore);
+
+        // keyword search service
+        var resourceResolver = new PathMatchingResourcePatternResolver();
+        var tokenTextSplitter = new RagChunkingConfiguration().tokenTextSplitter();
+        var keywordSearchService = new KnowledgeKeywordSearchService(resourceResolver, tokenTextSplitter);
+        keywordSearchService.rebuildIndex();
+
+        // hybrid search service
+        hybridSearchService = new HybridKnowledgeSearchService(searchService, keywordSearchService);
+
     }
 
     record EvaluationCase(String question, String expectedSource) {
@@ -245,5 +261,104 @@ class KnowledgeRetrievalEvaluationTest {
         assertThat(mrr)
                 .as("MRR should be at least 0.80")
                 .isGreaterThanOrEqualTo(0.80);
+    }
+
+    @Test
+    void shouldCompareRetrievalStrategies() {
+
+        var vectorMetrics = calculateMetrics(searchService::search);
+        var hybridMetrics = calculateMetrics(hybridSearchService::search);
+        var rerankedMetrics = calculateMetrics(
+                question -> rerankingService.rerank(question, hybridSearchService.search(question)));
+
+        for (var evaluationCase : evaluationCasesWithExpectedSource().toList()) {
+
+            var hybrid = hybridSearchService.search(evaluationCase.question());
+            var reranked = rerankingService.rerank(evaluationCase.question(), hybrid);
+
+            System.out.println("\nQuestion: " + evaluationCase.question());
+            System.out.println("Expected: " + evaluationCase.expectedSource());
+
+            System.out.println("Hybrid:");
+            hybrid.forEach(r -> System.out.println(r.document().getMetadata().get("source") + " | " + r.score()));
+
+            System.out.println("Reranked:");
+            reranked.forEach(r -> System.out.println(r.document().getMetadata().get("source") + " | " + r.score()));
+        }
+
+        System.out.println("\n===== RETRIEVAL COMPARISON =====");
+
+        System.out.printf(
+                "Vector Search      | Recall@3: %.2f%% | MRR: %.2f%%%n",
+                vectorMetrics.recallAt3() * 100,
+                vectorMetrics.mrr() * 100);
+
+        System.out.printf(
+                "Hybrid Search      | Recall@3: %.2f%% | MRR: %.2f%%%n",
+                hybridMetrics.recallAt3() * 100,
+                hybridMetrics.mrr() * 100);
+
+        System.out.printf(
+                "Hybrid + Reranking | Recall@3: %.2f%% | MRR: %.2f%%%n",
+                rerankedMetrics.recallAt3() * 100,
+                rerankedMetrics.mrr() * 100);
+
+        assertThat(vectorMetrics.recallAt3())
+                .as("Vector Search Recall@3")
+                .isEqualTo(1.0);
+
+        assertThat(vectorMetrics.mrr())
+                .as("Vector Search MRR")
+                .isEqualTo(1.0);
+
+        assertThat(hybridMetrics.recallAt3())
+                .as("Hybrid Search Recall@3")
+                .isEqualTo(1.0);
+
+        assertThat(hybridMetrics.mrr())
+                .as("Hybrid Search MRR")
+                .isEqualTo(1.0);
+
+        assertThat(rerankedMetrics.recallAt3())
+                .as("Hybrid + Reranking Recall@3")
+                .isEqualTo(1.0);
+
+        assertThat(rerankedMetrics.mrr())
+                .as("Hybrid + Reranking MRR")
+                .isEqualTo(1.0);
+    }
+
+    record RetrievalMetrics(double recallAt3, double mrr) {
+    }
+
+    private RetrievalMetrics calculateMetrics(Function<String, List<KnowledgeSearchResult>> searchFunction) {
+
+        var cases = evaluationCasesWithExpectedSource().toList();
+
+        int successfulRetrievals = 0;
+        double totalReciprocalRank = 0;
+
+        for (var evaluationCase : cases) {
+
+            int rank = -1;
+
+            var results = searchFunction.apply(evaluationCase.question());
+            for (int i = 0; i < Math.min(3, results.size()); i++) {
+                var source = results.get(i).document().getMetadata().get("source");
+                if (evaluationCase.expectedSource().equals(source)) {
+                    rank = i + 1;
+                    break;
+                }
+            }
+
+            if (rank > 0) {
+                successfulRetrievals++;
+                totalReciprocalRank += 1.0 / rank;
+            }
+        }
+
+        return new RetrievalMetrics(
+                (double) successfulRetrievals / cases.size(),
+                totalReciprocalRank / cases.size());
     }
 }

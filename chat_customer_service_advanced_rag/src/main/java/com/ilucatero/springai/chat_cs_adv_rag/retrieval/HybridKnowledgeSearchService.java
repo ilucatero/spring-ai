@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 public class HybridKnowledgeSearchService {
 
     private static final int RRF_K = 60;
-    private static final int TOP_K = 3;
+    private static final int TOP_K = 10;
 
     private final KnowledgeSearchService vectorSearchService;
     private final KnowledgeKeywordSearchService keywordSearchService;
@@ -36,11 +36,9 @@ public class HybridKnowledgeSearchService {
         addResults(fusedResults, keywordResults);
 
         return fusedResults.values().stream()
-                .sorted(Comparator.comparingDouble(
-                        FusionResult::score).reversed())
+                .sorted(Comparator.comparingDouble(FusionResult::score).reversed())
                 .limit(TOP_K)
-                .map(result -> new KnowledgeSearchResult(
-                        result.document(), result.score()))
+                .map(result -> new KnowledgeSearchResult(result.document(), result.score()))
                 .toList();
     }
 
@@ -50,19 +48,15 @@ public class HybridKnowledgeSearchService {
 
         for (int i = 0; i < results.size(); i++) {
 
-            Document document = results.get(i).document();
-            String key = document.getId();
+            var document = results.get(i).document();
+            var key = document.getMetadata().get("source") + "::" + document.getText();
 
-            double rrfScore = 1.0 / (RRF_K + i + 1);
+            var rrfScore = 1.0 / (RRF_K + i + 1);
 
             fusedResults.compute(key, (id, existing) -> {
-                if (existing == null) {
-                    return new FusionResult(document, rrfScore);
-                }
-
-                return new FusionResult(
-                        document,
-                        existing.score() + rrfScore);
+                return (existing == null)
+                        ? new FusionResult(document, rrfScore)
+                        : new FusionResult(document, existing.score() + rrfScore);
             });
         }
     }

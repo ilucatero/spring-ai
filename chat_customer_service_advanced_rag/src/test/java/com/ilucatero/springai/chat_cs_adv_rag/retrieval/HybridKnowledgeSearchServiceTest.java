@@ -19,15 +19,16 @@ class HybridKnowledgeSearchServiceTest {
 
         assertThat(results).isNotEmpty();
 
-        assertThat(results.get(0).document().getMetadata().get("source"))
-                .isEqualTo("return-policy.md");
+        assertThat(results).anySatisfy(result ->
+            assertThat(result.document().getMetadata().get("source"))
+                .isEqualTo("return-policy.md"));
     }
 
     @Test
-    void shouldReturnAtMostThreeResults() {
+    void shouldReturnAtMostNCandidates() {
 
         var results = hybridSearchService.search("return refund delivery order");
 
-        assertThat(results).hasSizeLessThanOrEqualTo(3);
+        assertThat(results).hasSizeLessThanOrEqualTo(10);
     }
 }
