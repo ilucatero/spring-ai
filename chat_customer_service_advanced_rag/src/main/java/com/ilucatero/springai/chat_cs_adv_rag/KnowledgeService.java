@@ -2,19 +2,19 @@ package com.ilucatero.springai.chat_cs_adv_rag;
 
 import org.springframework.stereotype.Service;
 
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.HybridKnowledgeSearchService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeContextBuilder;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeRelevanceService;
-import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
 
 @Service
 public class KnowledgeService {
 
-    private final KnowledgeSearchService searchService;
+    private final HybridKnowledgeSearchService searchService;
     private final KnowledgeContextBuilder contextBuilder;
     private final KnowledgeRelevanceService relevanceService;
 
     public KnowledgeService(
-            KnowledgeSearchService searchService,
+            HybridKnowledgeSearchService searchService,
             KnowledgeContextBuilder contextBuilder,
             KnowledgeRelevanceService relevanceService) {
         this.searchService = searchService;

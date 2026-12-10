@@ -16,9 +16,14 @@ class KnowledgeAnswerEvaluationTest {
 
     @Autowired
     private KnowledgeService knowledgeService;
-
     @Autowired
     private ChatClient.Builder chatClientBuilder;
+    @Autowired
+    private KnowledgeFaithfulnessService faithfulnessService;
+    @Autowired
+    private KnowledgeAnswerRelevanceService answerRelevanceService;
+    @Autowired
+    private KnowledgeEvaluationService evaluationService;
 
     @Test
     void shouldAnswerUsingRelevantKnowledge() {
@@ -59,6 +64,9 @@ class KnowledgeAnswerEvaluationTest {
 
         assertThat(answer).isNotBlank();
         assertThat(answer).contains("30");
+        assertThat(faithfulnessService.isFaithful(context, answer))
+                .as("The answer should be faithful to the retrieved context")
+                .isTrue();
     }
 
     @Test
@@ -99,5 +107,67 @@ class KnowledgeAnswerEvaluationTest {
         assertThat(answer.toLowerCase())
                 .containsAnyOf("cannot", "don't know", "not available",
                         "not found", "unable");
+    }
+
+    @Test
+    void shouldDetectHallucinatedAnswer() {
+
+        var question = "How many days do customers have to return a product?";
+
+        var context = knowledgeService.retrieveContext(question);
+
+        assertThat(context).isNotBlank();
+
+        // Deliberately incorrect answer
+        var hallucinatedAnswer = "Customers have 60 days to return a product.";
+
+        assertThat(faithfulnessService.isFaithful(context, hallucinatedAnswer))
+                .as("The evaluator should detect unsupported information")
+                .isFalse();
+    }
+
+    @Test
+    void shouldAcceptRelevantAnswer() {
+
+        var question = "How many days do customers have to return a product?";
+
+        var answer = "Customers can return eligible products within 30 calendar days after delivery.";
+
+        assertThat(answerRelevanceService.isRelevant(question, answer))
+                .as("The answer should address the question")
+                .isTrue();
+    }
+
+    @Test
+    void shouldRejectIrrelevantAnswer() {
+
+        var question = "How many days do customers have to return a product?";
+
+        var answer = "Products must be unused, undamaged, and returned in their original packaging.";
+
+        assertThat(answerRelevanceService.isRelevant(question, answer))
+                .as("The answer should not be considered relevant")
+                .isFalse();
+    }
+
+    @Test
+    void shouldEvaluateCompleteRagPipeline() {
+
+        var question = "How many days do customers have to return a product?";
+
+        var result = evaluationService.evaluate(question);
+
+        System.out.println("\nRAG Evaluation:");
+        System.out.println("Question: " + result.question());
+        System.out.println("Answer: " + result.answer());
+        System.out.println("Retrieval: " + result.retrievalSuccessful());
+        System.out.println("Faithfulness: " + result.faithful());
+        System.out.println("Answer Relevance: " + result.answerRelevant());
+        System.out.println("Overall: " + result.overall());
+
+        assertThat(result.retrievalSuccessful()).isTrue();
+        assertThat(result.faithful()).isTrue();
+        assertThat(result.answerRelevant()).isTrue();
+        assertThat(result.overall()).isTrue();
     }
 }

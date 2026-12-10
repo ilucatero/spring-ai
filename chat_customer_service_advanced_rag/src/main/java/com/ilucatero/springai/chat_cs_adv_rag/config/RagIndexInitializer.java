@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 
 import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeIngestionService;
 import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeManifestService;
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeKeywordSearchService;
 
 @Configuration
 public class RagIndexInitializer {
@@ -18,7 +19,8 @@ public class RagIndexInitializer {
     ApplicationRunner knowledgeIngestionRunner(
             SimpleVectorStore vectorStore,
             KnowledgeIngestionService ingestionService,
-            KnowledgeManifestService manifestService) {
+            KnowledgeManifestService manifestService,
+            KnowledgeKeywordSearchService keywordSearchService) {
 
         return args -> {
             var vectorFile = new File("./data/knowledge-vector-store.json");
@@ -47,6 +49,8 @@ public class RagIndexInitializer {
 
                 System.out.println("Vector store and manifest saved.");
             }
+
+            keywordSearchService.rebuildIndex();
         };
     }
 }
