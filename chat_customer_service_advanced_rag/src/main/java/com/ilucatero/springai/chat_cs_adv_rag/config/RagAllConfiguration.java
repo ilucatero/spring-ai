@@ -19,7 +19,8 @@ import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
                 KnowledgeContextBuilder.class,
                 KnowledgeService.class,
                 KnowledgeManifestService.class,
-                KnowledgeRelevanceService.class
+                KnowledgeRelevanceService.class,
+                RagIndexInitializer.class
 })
 public class RagAllConfiguration {
 

@@ -1,83 +1,126 @@
-# Customer Service RAG
+# Customer Service Advanced RAG
 
 Reusable Retrieval-Augmented Generation (RAG) components for the Spring AI
-customer service examples.
+customer-service examples.
 
-The module loads the policy documents in `src/main/resources/knowledge`, splits
-them into searchable chunks, stores embeddings in an in-memory vector store,
-and retrieves relevant passages for use as prompt context.
+This Maven module loads Markdown policy documents, splits and embeds their
+content, searches a vector store, and verifies that retrieved passages actually
+answer the user's question. It is a library module: it provides no standalone
+HTTP server or executable entry point.
 
 ## Features
 
-- Loads Markdown knowledge documents from `classpath*:knowledge/*.md`
-- Splits documents into chunks with `TokenTextSplitter`
-- Generates embeddings with the Google GenAI text embedding model
-- Stores vectors in Spring AI's `SimpleVectorStore`
-- Retrieves the three most relevant results
-- Filters retrieval results with a similarity threshold of `0.55`
-- Adds source metadata and builds a formatted context block
+- Loads policy documents from `classpath*:knowledge/*.md`
+- Splits documents with Spring AI's `TokenTextSplitter`
+- Creates embeddings through the Google GenAI embedding model
+- Stores vectors in Spring AI's in-memory `SimpleVectorStore`
+- Searches the top three chunks with a minimum similarity of `0.55`
+- Uses a chat model as an additional relevance filter
+- Builds prompt-ready context containing each document's source
+- Supports SHA-256 fingerprint manifests for persistent vector-store reuse
+- Includes unit and end-to-end RAG evaluation tests
 
-## Knowledge pipeline
+## Requirements
 
-1. **Ingestion** - `KnowledgeIngestionService` reads the delivery, refund, and
-   return policy Markdown files.
-2. **Chunking** - documents are split into chunks of up to 300 tokens, while
-   chunks smaller than 100 characters are avoided where possible.
-3. **Embedding** - the Google GenAI embedding model converts each chunk to a
-   vector.
-4. **Retrieval** - `KnowledgeSearchService` searches the vector store for the
-   supplied query.
-5. **Context building** - `KnowledgeContextBuilder` adds each document's source
-   name and text to a prompt-ready context string.
+- Java 25
+- Maven
+- A Google GenAI API key for embeddings
+- An OpenAI-compatible chat endpoint for the relevance and answer evaluations
 
-The ingestion method is intentionally explicit:
-`KnowledgeIngestionService.ingestDocuments()`. Call it when an application starts
-or in tests before the first search.
+## RAG pipeline
 
-## Configuration
+1. `KnowledgeIngestionService` reads all Markdown files under
+   `src/main/resources/knowledge`.
+2. `RagChunkingConfiguration` splits each document into chunks of up to 300
+   tokens, with a minimum chunk size of 100 characters.
+3. `RagVectorStoreConfiguration` converts chunks to embeddings with
+   `googleGenAiTextEmbedding` and stores them in `SimpleVectorStore`.
+4. `KnowledgeSearchService` performs a similarity search with `topK=3` and
+   `similarityThreshold=0.55`.
+5. `KnowledgeRelevanceService` asks a chat model whether each chunk directly
+   answers the question. It accepts only an exact `YES` response.
+6. `KnowledgeContextBuilder` formats the accepted chunks with their source
+   metadata. An empty string is returned when no passage is relevant.
 
-This module is a library, so it does not provide standalone application
-settings or an executable entry point. Applications that consume the module
-should inject `KnowledgeService` and use `retrieveContext(question)` to obtain
-the prompt-ready context. `KnowledgeIngestionService` remains the explicit
-entry point for loading documents.
+The ingestion operation is explicit. Call
+`KnowledgeIngestionService.ingestDocuments()` after application startup or
+before the first search in tests.
 
 ```java
 KnowledgeService knowledgeService;
-String context = knowledgeService.retrieveContext("How can I return a product?");
+KnowledgeIngestionService ingestionService;
+
+ingestionService.ingestDocuments();
+String context = knowledgeService.retrieveContext(
+        "How many days do customers have to return a product?");
 ```
 
-A Spring Boot application that depends on this module must configure the Google
-GenAI embedding model:
+## Configuration
+
+Copy [.env.exemple](./.env.exemple) to `.env` and set the required values:
+
+```dotenv
+OPENAI_ENDPOINT=https://generativelanguage.googleapis.com/v1beta/openai/
+OPENAI_API_KEY=...
+OPENAI_MODEL=gemini-...
+GEMINI_API_KEY=...
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+```
+
+The test application imports the environment file and maps the values to Spring
+AI properties in [application.yml](./src/test/resources/application.yml):
 
 ```properties
+spring.ai.openai.base-url=${OPENAI_ENDPOINT}
+spring.ai.openai.api-key=${OPENAI_API_KEY}
+spring.ai.openai.chat.model=${OPENAI_MODEL}
 spring.ai.google.genai.embedding.api-key=${GEMINI_API_KEY}
 spring.ai.google.genai.embedding.text.model=${GEMINI_EMBEDDING_MODEL}
 ```
 
-The `chat_customer_service_advanced_workflow` module contains a complete
-application example. Its [environment template](../chat_customer_service_advanced_workflow/.env.exemple)
-also lists the chat model settings:
+The current embedding setup uses `gemini-embedding-001`, which produces
+3,072-dimensional vectors by default.
 
-```dotenv
-OPENAI_ENDPOINT=
-OPENAI_API_KEY=
-OPENAI_MODEL=
-GEMINI_API_KEY=
-GEMINI_EMBEDDING_MODEL=
+> Changing embedding models requires rebuilding the vector store. Embeddings
+> produced by different models are not directly comparable.
+
+## Spring configuration
+
+Import `RagAllConfiguration` from a Spring application:
+
+```java
+@Import(RagAllConfiguration.class)
+@Configuration
+class ApplicationConfiguration {
+}
 ```
 
-The embedding model is configured through the `googleGenAiTextEmbedding` bean.
-The current setup uses `gemini-embedding-001`, which produces 3072-dimensional
-vectors by default.
+The configuration registers:
 
-## Vector store lifecycle
+- `SimpleVectorStore`
+- `TokenTextSplitter`
+- `KnowledgeIngestionService`
+- `KnowledgeManifestService`
+- `KnowledgeSearchService`
+- `KnowledgeRelevanceService`
+- `KnowledgeContextBuilder`
+- `KnowledgeService`
 
-`SimpleVectorStore` is in memory. Its documents and embeddings are lost when
-the application restarts. Re-run `ingestDocuments()` after each startup.
+## Vector-store lifecycle
 
-Changing embedding models requires re-ingestion because vectors produced by
-different models are not directly comparable.
+`SimpleVectorStore` is in memory. Re-ingest documents after every application
+restart unless the consuming application restores a saved store.
+
+The workflow module demonstrates persistent reuse:
+
+1. It calculates fingerprints for every knowledge file.
+2. It loads `data/knowledge-vector-store.json` when the vector store and manifest
+   match.
+3. It rebuilds and saves the vector store when files or the index are missing or
+   changed.
+
+See [RagModuleConfiguration](../chat_customer_service_advanced_workflow/src/main/java/com/ilucatero/springai/chat_cs_adv/config/RagModuleConfiguration.java)
+for the complete example.
 
 ## Knowledge files
 
@@ -87,18 +130,34 @@ The included documents cover:
 - [Refund policy](./src/main/resources/knowledge/refund-policy.md)
 - [Return policy](./src/main/resources/knowledge/return-policy.md)
 
-Add or replace Markdown files in `src/main/resources/knowledge` and re-run
-ingestion to make them searchable.
+To add knowledge:
 
-## Test
+1. Add or replace a `.md` file in `src/main/resources/knowledge`.
+2. Rebuild or re-ingest the vector store.
+3. Add retrieval and answer evaluation cases for the new policy.
 
-From the repository root:
+## Tests
+
+Run the module tests from the repository root:
 
 ```bash
 mvn -pl chat_customer_service_advanced_rag -am test
 ```
 
-The module tests cover ingestion, chunking, similarity search, threshold
-filtering, and context formatting. The workflow module also provides integration
-tests that exercise document ingestion and retrieval through the Spring
-application.
+The test suite covers:
+
+- Markdown loading, splitting, embedding, and storage
+- SHA-256 knowledge fingerprints
+- Chunk search and similarity filtering
+- Direct relevance classification
+- Prompt context formatting
+- Answer generation with relevant and missing knowledge
+- Retrieval `Recall@3`, `MRR`, and per-document expected-source checks
+
+Tests that invoke chat or embedding models require valid values in `.env`.
+
+## Example consumer
+
+The
+[`chat_customer_service_advanced_workflow` module](../chat_customer_service_advanced_workflow)
+demonstrates importing this RAG module into a complete Spring application.

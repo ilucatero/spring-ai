@@ -3,7 +3,6 @@ package com.ilucatero.springai.chat_cs_adv_rag.retrieval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,7 +10,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 import com.ilucatero.springai.chat_cs_adv_rag.RagTestConfiguration;
-import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeIngestionService;
 
 @SpringBootTest(classes = RagTestConfiguration.class)
 class KnowledgeAnswerEvaluationTest {
@@ -20,15 +18,7 @@ class KnowledgeAnswerEvaluationTest {
     private KnowledgeService knowledgeService;
 
     @Autowired
-    private KnowledgeIngestionService ingestionService;
-
-    @Autowired
     private ChatClient.Builder chatClientBuilder;
-
-    @BeforeEach
-    void setUp() {
-        ingestionService.ingestDocuments();
-    }
 
     @Test
     void shouldAnswerUsingRelevantKnowledge() {
