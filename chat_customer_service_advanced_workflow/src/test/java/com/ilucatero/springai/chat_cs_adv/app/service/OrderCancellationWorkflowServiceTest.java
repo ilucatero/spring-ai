@@ -49,6 +49,7 @@ class OrderCancellationWorkflowServiceTest {
                 workflowRepository);
     }
 
+    @SuppressWarnings("unchecked")
     @Test
     void shouldCompleteWorkflowWhenProcessingOrderCancellationIsConfirmed() {
         // Given
@@ -91,6 +92,7 @@ class OrderCancellationWorkflowServiceTest {
                 WorkflowStatus.COMPLETED);
     }
 
+    @SuppressWarnings("unchecked")
     @Test
     void shouldCancelWorkflowWhenCancellationIsRejected() {
         // Given
@@ -292,6 +294,7 @@ class OrderCancellationWorkflowServiceTest {
         verifyNoInteractions(orderStatusTool, orderCancelationTool);
     }
 
+    @SuppressWarnings("unchecked")
     @Test
     void shouldNotCancelOrderTwiceForSameConfirmation() {
         // Given

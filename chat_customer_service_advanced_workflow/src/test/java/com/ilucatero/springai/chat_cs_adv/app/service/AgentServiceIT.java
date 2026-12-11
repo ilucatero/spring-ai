@@ -7,6 +7,7 @@ import com.ilucatero.springai.chat_cs_adv.app.model.AgentResponse;
 import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
 import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderStatusTool;
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +32,14 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(properties = "spring.ai.mcp.client.enabled=false")
+@SpringBootTest(properties = {
+        "spring.ai.mcp.client.enabled=false",
+        "spring.datasource.url=jdbc:h2:mem:agent-service-it;DB_CLOSE_DELAY=-1",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+})
 @Import(AgentServiceIT.NoMcpServerConfiguration.class)
 class AgentServiceIT {
 
@@ -51,6 +59,9 @@ class AgentServiceIT {
 
     @Autowired
     private AgentService agentService;
+
+    @MockitoBean
+    private KnowledgeService knowledgeService;
 
     @MockitoBean
     private IntentService intentService;
@@ -85,6 +96,9 @@ class AgentServiceIT {
                         IntentType.GENERAL_QUESTION,
                         "123",
                         null));
+
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("");
 
         wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
                 .inScenario("order-status")
@@ -134,6 +148,9 @@ class AgentServiceIT {
                           }]
                         }
                         """)));
+
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("");
     }
 
     @Test
@@ -163,5 +180,49 @@ class AgentServiceIT {
 
         wireMock.verify(2, postRequestedFor(
                 urlPathEqualTo("/chat/completions")));
+    }
+
+    @Test
+    void shouldNotInventAnswerWhenNoRelevantKnowledgeIsFound() {
+
+        // Given
+        var request = new AgentRequest(
+                "Do you offer product exchanges?",
+                null);
+
+        wireMock.resetAll();
+
+        wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
+                .willReturn(
+                        okJson("""
+                                {
+                                  "id": "chatcmpl-test-no-knowledge",
+                                  "object": "chat.completion",
+                                  "created": 1760000000,
+                                  "model": "gpt-4o-mini",
+                                  "choices": [{
+                                    "index": 0,
+                                    "message": {
+                                      "role": "assistant",
+                                      "content": "I cannot find information about product exchanges in the available knowledge base."
+                                    },
+                                    "finish_reason": "stop"
+                                  }]
+                                }
+                                """)));
+
+        // When
+        var response = agentService.executeTask(request);
+
+        // Then
+        assertThat(response.status())
+                .isEqualTo(AgentResponse.Status.COMPLETED);
+
+        assertThat(response.answer())
+                .containsIgnoringCase("cannot find");
+
+        wireMock.verify(1, postRequestedFor(
+                urlPathEqualTo("/chat/completions"))
+                .withRequestBody(containing("No relevant knowledge was found")));
     }
 }

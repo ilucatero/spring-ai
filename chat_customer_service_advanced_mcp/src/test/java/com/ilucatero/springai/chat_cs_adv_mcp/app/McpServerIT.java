@@ -3,33 +3,31 @@ package com.ilucatero.springai.chat_cs_adv_mcp.app;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.resttestclient.TestRestTemplate;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.client.EntityExchangeResult;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
 
 /** Test to validate that exposed MCPTools are available */
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @SpringBootTest(classes = Application.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class McpServerIT {
 
     private static final String MCP_PATH = "/mcp";
 
     @Autowired
-    private TestRestTemplate http;
+    private RestTestClient http;
 
     @Test
     void shouldExposeAndExecuteReturnPolicyTool() {
         // 1. Initialiser la session MCP
-        ResponseEntity<String> init = post(
+        EntityExchangeResult<String> init = post(
                 """
                         {
                         "jsonrpc": "2.0",
@@ -47,14 +45,14 @@ class McpServerIT {
                         """,
                 null);
 
-        assertTrue(init.getStatusCode().is2xxSuccessful(), "L'initialisation MCP doit réussir");
+        assertTrue(init.getStatus().is2xxSuccessful(), "L'initialisation MCP doit réussir");
 
-        String sessionId = init.getHeaders().getFirst("Mcp-Session-Id");
+        String sessionId = init.getResponseHeaders().getFirst("Mcp-Session-Id");
 
         assertNotNull(sessionId, "Le serveur doit fournir un identifiant de session");
 
         // 2. Finaliser l'initialisation
-        ResponseEntity<String> initialized = post(
+        EntityExchangeResult<String> initialized = post(
                 """
                         {
                         "jsonrpc": "2.0",
@@ -63,10 +61,10 @@ class McpServerIT {
                         """,
                 sessionId);
 
-        assertTrue(initialized.getStatusCode().is2xxSuccessful());
+        assertTrue(initialized.getStatus().is2xxSuccessful());
 
         // 3. Vérifier que l'outil est publié
-        ResponseEntity<String> tools = post(
+        EntityExchangeResult<String> tools = post(
                 """
                         {
                         "jsonrpc": "2.0",
@@ -77,13 +75,13 @@ class McpServerIT {
                         """,
                 sessionId);
 
-        String toolsBody = responseJson(tools.getBody());
+        String toolsBody = responseJson(tools.getResponseBody());
 
-        assertTrue(tools.getStatusCode().is2xxSuccessful());
+        assertTrue(tools.getStatus().is2xxSuccessful());
         assertTrue(toolsBody.contains("getReturnPolicy"), "getReturnPolicy doit être exposé");
 
         // 4. Appeler l'outil
-        ResponseEntity<String> result = post(
+        EntityExchangeResult<String> result = post(
                 """
                         {
                         "jsonrpc": "2.0",
@@ -99,16 +97,16 @@ class McpServerIT {
                         """,
                 sessionId);
 
-        String resultBody = responseJson(result.getBody());
+        String resultBody = responseJson(result.getResponseBody());
 
-        assertTrue(result.getStatusCode().is2xxSuccessful());
+        assertTrue(result.getStatus().is2xxSuccessful());
         assertTrue(resultBody.contains("30"),
                 "La durée de retour attendue est de 30 jours");
         assertTrue(resultBody.contains("good condition"),
                 "Les conditions de retour doivent être présentes");
     }
 
-    private ResponseEntity<String> post(String body, String sessionId) {
+    private EntityExchangeResult<String> post(String body, String sessionId) {
 
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -120,11 +118,12 @@ class McpServerIT {
             headers.set("Mcp-Session-Id", sessionId);
         }
 
-        return http.exchange(
-                MCP_PATH,
-                HttpMethod.POST,
-                new HttpEntity<>(body, headers),
-                String.class);
+        return http.post()
+                .uri(MCP_PATH)
+                .body(body)
+                .headers(hs -> hs.addAll(headers))
+                .exchange()
+                .returnResult(String.class);
     }
 
     private String responseJson(String body) {

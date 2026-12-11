@@ -15,6 +15,7 @@
     <module>chat_customer_service</module>
     <module>chat_customer_service_advanced_mcp</module>
     <module>chat_customer_service_advanced</module>
+    <module>chat_customer_service_advanced_rag</module>
     <module>chat_customer_service_advanced_workflow</module>
 
   </modules>
@@ -24,7 +25,7 @@
     `java.version` property -->
     <java.version>25</java.version>
 
-    <spring.boot.version>4.1.2</spring.boot.version>
+    <spring.boot.version>4.2.0</spring.boot.version>
     <!-- Spring AI version -->
     <spring.ai.version>2.0.1</spring.ai.version>
     <!-- Must match the openai-java-core that spring-ai-openai resolves -->

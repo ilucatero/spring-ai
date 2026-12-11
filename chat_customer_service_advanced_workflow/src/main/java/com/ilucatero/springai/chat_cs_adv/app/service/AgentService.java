@@ -25,6 +25,7 @@ import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderToolSet;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
 import com.ilucatero.springai.chat_cs_adv.app.repository.SystemPromptRepository;
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 
 @Service
 public class AgentService {
@@ -42,6 +43,7 @@ public class AgentService {
 
     private final IntentService intentService;
     private final OrderCancellationWorkflowService cancellationWorkflowService;
+    private final KnowledgeService knowledgeService;
 
     private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
 
@@ -60,7 +62,8 @@ public class AgentService {
             OrderToolSet orderToolSet,
             McpToolRegistry mcpTools,
             IntentService intentService,
-            OrderCancellationWorkflowService cancellationWorkflowService) {
+            OrderCancellationWorkflowService cancellationWorkflowService,
+            KnowledgeService knowledgeService) {
 
         this.chatClient = chatClientBuilder.build();
         this.chatMemory = chatMemory;
@@ -72,7 +75,7 @@ public class AgentService {
 
         this.intentService = intentService;
         this.cancellationWorkflowService = cancellationWorkflowService;
-
+        this.knowledgeService = knowledgeService;
     }
 
     /**
@@ -202,18 +205,27 @@ public class AgentService {
 
         try {
 
-            // Get conversation history from ChatMemory
+            // 1. Get conversation history
             var messages = chatMemory.get(sessionId);
 
-            // Call via ChatClient with tools — Spring AI handles tool execution loop
+            // 2. Prepare tools
             var toolObjects = Stream.concat(
                     Stream.of(orderToolSet.getTools()),
                     Arrays.stream(mcpTools.getToolCallbacks()))
                     .toArray();
 
+            // 3. Retrieve relevant RAG context
+            var knowledgeContext = knowledgeService.retrieveContext(message);
+
+            // 4. Build the complete system prompt
+            var systemPrompt = SystemPromptRepository.getSystemPrompt()
+                    + SystemPromptRepository.getKnowledgeInstructions()
+                    + SystemPromptRepository.getKnowledgeContext(knowledgeContext);
+
+            // 5. Call the LLM
             var answer = chatClient
                     .prompt()
-                    .system(SystemPromptRepository.getSystemPrompt())
+                    .system(systemPrompt)
                     .messages(messages)
                     .tools(toolObjects)
                     .call()
@@ -232,6 +244,7 @@ public class AgentService {
         } catch (Exception e) {
             var toolExecutions = orderToolSet.toolExecutionRecorder().stop();
             log.error("Agent task execution failed", e);
+
             return new AgentResponse(
                     "I encountered an error: " + e.getMessage(),
                     sessionId,
