@@ -9,6 +9,7 @@ import com.ilucatero.springai.chat_cs_adv_rag.ingestion.KnowledgeManifestService
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.HybridKnowledgeSearchService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeAnswerRelevanceService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeContextBuilder;
+import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeContextCompressionService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeEvaluationService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeFaithfulnessService;
 import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeKeywordSearchService;
@@ -34,7 +35,8 @@ import com.ilucatero.springai.chat_cs_adv_rag.retrieval.KnowledgeSearchService;
         KnowledgeKeywordSearchService.class,
         HybridKnowledgeSearchService.class,
         KnowledgeRerankingService.class,
-        KnowledgeQueryExpansionService.class
+        KnowledgeQueryExpansionService.class,
+        KnowledgeContextCompressionService.class
 })
 public class RagAllConfiguration {
 
