@@ -22,6 +22,7 @@ import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
 import com.ilucatero.springai.chat_cs_adv.app.model.CancellationWorkflowContext;
 import com.ilucatero.springai.chat_cs_adv.app.model.ToolExecutionInfo;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 
 @Service
@@ -160,10 +161,21 @@ public class AgentService {
                     AgentResponse.Status.FAILED);
         }
 
-        // 2. Check whether the CancellationAgent started a workflow.
-        if (result.data() instanceof CancellationWorkflowContext context) {
+        // 2. Extract cancellation context from the result.
+        CancellationWorkflowContext context = null;
 
-            // Retrieve additional order information needed by the API.
+        if (result.data() instanceof CancellationWorkflowContext directContext) {
+            // Backward compatibility with the original single-agent behavior.
+            context = directContext;
+
+        } else if (result.data() instanceof SupervisorExecutionData executionData) {
+            // Multi-agent behavior: retrieve the context from Supervisor data.
+            context = executionData.cancellationWorkflowContext();
+        }
+
+        // 3. If a cancellation workflow was started, build the confirmation.
+        if (context != null) {
+
             var order = orderRepository.get(context.orderId());
 
             var confirmation = new OrderUserActionConfirmation(
@@ -181,7 +193,7 @@ public class AgentService {
                     confirmation);
         }
 
-        // 3. Standard response.
+        // 4. Standard response.
         return new AgentResponse(
                 result.response(),
                 sessionId,

@@ -7,11 +7,13 @@ import java.util.List;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Component;
 
+import com.ilucatero.springai.chat_cs_adv.app.model.CancellationWorkflowContext;
 import com.ilucatero.springai.chat_cs_adv.multiagent.cancellation.CancellationAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.knowledge.KnowledgeAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 
 @Component
@@ -147,11 +149,19 @@ public class SupervisorAgent {
 
         boolean success = results.stream().allMatch(AgentResult::success);
 
+        var cancellationContext = results.stream()
+                .filter(AgentResult::success)
+                .map(AgentResult::data)
+                .filter(CancellationWorkflowContext.class::isInstance)
+                .map(CancellationWorkflowContext.class::cast)
+                .findFirst()
+                .orElse(null);
+
         return new AgentResult(
                 "SupervisorAgent",
                 success,
                 response,
                 success ? null : "One or more agents failed.",
-                results);
+                new SupervisorExecutionData(results, cancellationContext));
     }
 }

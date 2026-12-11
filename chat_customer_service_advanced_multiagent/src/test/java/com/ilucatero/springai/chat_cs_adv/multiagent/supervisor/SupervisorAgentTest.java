@@ -16,12 +16,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.ilucatero.springai.chat_cs_adv.app.model.CancellationWorkflowContext;
 import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
+import com.ilucatero.springai.chat_cs_adv.app.model.Order;
+import com.ilucatero.springai.chat_cs_adv.app.model.WorkflowStatus;
 import com.ilucatero.springai.chat_cs_adv.multiagent.cancellation.CancellationAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.knowledge.KnowledgeAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 
 @ExtendWith(MockitoExtension.class)
@@ -197,7 +201,12 @@ class SupervisorAgentTest {
                 .contains("Order 123 is shipped.")
                 .contains("Customers have 30 days to return products.");
 
-        assertThat(result.data()).isInstanceOf(List.class);
+        assertThat(result.data()).isInstanceOf(SupervisorExecutionData.class);
+
+        var executionData = (SupervisorExecutionData) result.data();
+
+        assertThat(executionData.agentResults()).hasSize(2);
+        assertThat(executionData.cancellationWorkflowContext()).isNull();
 
         verify(orderAgent).execute(argThat(task -> task.intent() == IntentType.ORDER_STATUS
                 && "123".equals(task.orderId())));
@@ -266,6 +275,81 @@ class SupervisorAgentTest {
         verify(knowledgeAgent).execute(any(AgentTask.class));
 
         verifyNoInteractions(cancellationAgent);
+    }
+
+    @Test
+    void shouldPreserveCancellationContextInMultiAgentExecution() {
+
+        // Given
+        var userMessage = "Cancel order 123 and check its status.";
+
+        var cancellationTask = new AgentTask(
+                "session-1",
+                userMessage,
+                IntentType.CANCEL_ORDER,
+                "123",
+                "Changed my mind");
+
+        var orderTask = new AgentTask(
+                "session-1",
+                userMessage,
+                IntentType.ORDER_STATUS,
+                "123",
+                null);
+
+        var cancellationContext = new CancellationWorkflowContext(
+                "workflow-123",
+                "123",
+                Order.Status.PROCESSING,
+                WorkflowStatus.WAITING_FOR_CONFIRMATION,
+                "confirmation-123");
+
+        when(planningService.createPlan(eq(userMessage), anyList()))
+                .thenReturn(new AgentPlan(List.of(cancellationTask, orderTask)));
+
+        when(cancellationAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "CancellationAgent",
+                        true,
+                        "Cancellation requires your confirmation.",
+                        null,
+                        cancellationContext));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "OrderAgent",
+                        true,
+                        "Order 123 is processing.",
+                        null,
+                        null));
+
+        // When
+        var result = supervisorAgent.execute("session-1", userMessage);
+
+        // Then
+        assertThat(result.success()).isTrue();
+        assertThat(result.agentName()).isEqualTo("SupervisorAgent");
+
+        assertThat(result.response())
+                .contains("Cancellation requires your confirmation.")
+                .contains("Order 123 is processing.");
+
+        assertThat(result.data()).isInstanceOf(SupervisorExecutionData.class);
+
+        var executionData = (SupervisorExecutionData) result.data();
+
+        assertThat(executionData.agentResults()).hasSize(2);
+
+        assertThat(executionData.cancellationWorkflowContext())
+                .isSameAs(cancellationContext);
+
+        assertThat(executionData.cancellationWorkflowContext().confirmationId())
+                .isEqualTo("confirmation-123");
+
+        verify(cancellationAgent).execute(any(AgentTask.class));
+        verify(orderAgent).execute(any(AgentTask.class));
+
+        verifyNoInteractions(knowledgeAgent);
     }
 
 }

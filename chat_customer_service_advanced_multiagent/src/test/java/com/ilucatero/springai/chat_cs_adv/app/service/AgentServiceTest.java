@@ -21,6 +21,10 @@ import com.ilucatero.springai.chat_cs_adv.app.model.ToolExecutionInfo;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
+import com.ilucatero.springai.chat_cs_adv.app.model.CancellationWorkflowContext;
+import com.ilucatero.springai.chat_cs_adv.app.model.Order;
+import com.ilucatero.springai.chat_cs_adv.app.model.WorkflowStatus;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
 
 class AgentServiceTest {
 
@@ -30,13 +34,14 @@ class AgentServiceTest {
     private ChatMemory chatMemory;
     private OrderCancellationWorkflowService cancellationWorkflowService;
     private ToolExecutionInfo.Recorder recorder;
+    private OrderRepository orderRepository;
 
     @BeforeEach
     void setUp() {
 
         chatMemory = mock(ChatMemory.class);
 
-        var orderRepository = mock(OrderRepository.class);
+        orderRepository = mock(OrderRepository.class);
         var toolCallingManager = mock(ToolCallingManager.class);
         var orderToolSet = mock(OrderToolSet.class);
 
@@ -151,4 +156,74 @@ class AgentServiceTest {
         assertThat(response.toolExecutions()).isEmpty();
         assertThat(response.sessionId()).isEqualTo("session-1");
     }
+
+    @Test
+    void shouldCreateCancellationConfirmationFromSupervisorExecutionData() {
+
+        // Given
+        var request = new AgentRequest(
+                "Cancel order 123 and check its status.",
+                "session-cancellation");
+
+        var cancellationContext = new CancellationWorkflowContext(
+                "workflow-123",
+                "123",
+                Order.Status.PROCESSING,
+                WorkflowStatus.WAITING_FOR_CONFIRMATION,
+                "confirmation-123");
+
+        var cancellationResult = new AgentResult(
+                "CancellationAgent",
+                true,
+                "Cancellation requires your confirmation.",
+                null,
+                cancellationContext);
+
+        var orderResult = new AgentResult(
+                "OrderAgent",
+                true,
+                "Order 123 is processing.",
+                null,
+                null);
+
+        var executionData = new SupervisorExecutionData(
+                List.of(cancellationResult, orderResult),
+                cancellationContext);
+
+        when(supervisorAgent.execute(anyString(), anyString(), anyList()))
+                .thenReturn(new AgentResult(
+                        "SupervisorAgent",
+                        true,
+                        "Cancellation requires your confirmation.\n\nOrder 123 is processing.",
+                        null,
+                        executionData));
+
+        var order = new Order(
+                "123",
+                Order.Status.PROCESSING,
+                "2026-12-15",
+                "Package is being prepared.");
+
+        when(orderRepository.get("123")).thenReturn(order);
+
+        // When
+        var response = agentService.executeTask(request);
+
+        // Then
+        assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
+
+        assertThat(response.answer())
+                .contains("Cancellation requires your confirmation.");
+
+        assertThat(response.userActionOrderConfirmation()).isNotNull();
+
+        var confirmation = response.userActionOrderConfirmation();
+
+        assertThat(confirmation.confirmationId()).isEqualTo("confirmation-123");
+        assertThat(confirmation.workflowId()).isEqualTo("workflow-123");
+        assertThat(confirmation.orderId()).isEqualTo("123");
+        assertThat(confirmation.orderStatus()).isEqualTo("PROCESSING");
+        assertThat(confirmation.deliveryDetails()).isEqualTo("Package is being prepared.");
+    }
+
 }
