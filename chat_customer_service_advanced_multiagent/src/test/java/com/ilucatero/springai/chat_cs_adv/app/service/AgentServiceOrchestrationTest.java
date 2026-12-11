@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
@@ -19,20 +21,21 @@ import com.ilucatero.springai.chat_cs_adv.app.model.AgentResponse;
 import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderToolSet;
 import com.ilucatero.springai.chat_cs_adv.app.model.ToolExecutionInfo;
-import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
 import com.ilucatero.springai.chat_cs_adv.multiagent.cancellation.CancellationAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.knowledge.KnowledgeAgent;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
+import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningService;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 
 class AgentServiceOrchestrationTest {
 
     private AgentService agentService;
 
-    private IntentService intentService;
+    private AgentPlanningService planningService;
     private OrderAgent orderAgent;
     private KnowledgeAgent knowledgeAgent;
     private CancellationAgent cancellationAgent;
@@ -49,7 +52,7 @@ class AgentServiceOrchestrationTest {
         var orderToolSet = mock(OrderToolSet.class);
         var cancellationWorkflowService = mock(OrderCancellationWorkflowService.class);
 
-        intentService = mock(IntentService.class);
+        planningService = mock(AgentPlanningService.class);
         orderAgent = mock(OrderAgent.class);
         knowledgeAgent = mock(KnowledgeAgent.class);
         cancellationAgent = mock(CancellationAgent.class);
@@ -62,7 +65,7 @@ class AgentServiceOrchestrationTest {
 
         // Use the real SupervisorAgent.
         var supervisorAgent = new SupervisorAgent(
-                intentService,
+                planningService,
                 orderAgent,
                 knowledgeAgent,
                 cancellationAgent);
@@ -84,11 +87,14 @@ class AgentServiceOrchestrationTest {
                 "What is the status of order 123?",
                 "session-order");
 
-        when(intentService.detectIntent(anyString(), anyList()))
-                .thenReturn(new UserIntent(
-                        IntentType.ORDER_STATUS,
-                        "123",
-                        null));
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        new AgentTask(
+                                "session-order",
+                                request.message(),
+                                IntentType.ORDER_STATUS,
+                                "123",
+                                null))));
 
         when(orderAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -105,13 +111,12 @@ class AgentServiceOrchestrationTest {
         assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
         assertThat(response.answer()).isEqualTo("Order 123 is shipped.");
 
-        verify(intentService).detectIntent(
+        verify(planningService).createPlan(
                 eq(request.message()),
                 anyList());
 
-        verify(orderAgent).execute(argThat(task ->
-                "123".equals(task.orderId())
-                        && task.intent() == IntentType.ORDER_STATUS));
+        verify(orderAgent).execute(argThat(task -> "123".equals(task.orderId())
+                && task.intent() == IntentType.ORDER_STATUS));
 
         verifyNoInteractions(knowledgeAgent, cancellationAgent);
     }
@@ -124,11 +129,14 @@ class AgentServiceOrchestrationTest {
                 "What is the return policy?",
                 "session-knowledge");
 
-        when(intentService.detectIntent(anyString(), anyList()))
-                .thenReturn(new UserIntent(
-                        IntentType.GENERAL_QUESTION,
-                        null,
-                        null));
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        new AgentTask(
+                                "session-knowledge",
+                                request.message(),
+                                IntentType.GENERAL_QUESTION,
+                                null,
+                                null))));
 
         when(knowledgeAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -145,9 +153,8 @@ class AgentServiceOrchestrationTest {
         assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
         assertThat(response.answer()).contains("30 days");
 
-        verify(knowledgeAgent).execute(argThat(task ->
-                task.intent() == IntentType.GENERAL_QUESTION
-                        && task.userMessage().equals(request.message())));
+        verify(knowledgeAgent).execute(argThat(task -> task.intent() == IntentType.GENERAL_QUESTION
+                && task.userMessage().equals(request.message())));
 
         verifyNoInteractions(orderAgent, cancellationAgent);
     }
@@ -160,11 +167,14 @@ class AgentServiceOrchestrationTest {
                 "Cancel order 123",
                 "session-cancellation");
 
-        when(intentService.detectIntent(anyString(), anyList()))
-                .thenReturn(new UserIntent(
-                        IntentType.CANCEL_ORDER,
-                        "123",
-                        "Customer requested cancellation"));
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        new AgentTask(
+                                "session-cancellation",
+                                request.message(),
+                                IntentType.CANCEL_ORDER,
+                                "123",
+                                "Customer requested cancellation"))));
 
         when(cancellationAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -181,32 +191,32 @@ class AgentServiceOrchestrationTest {
         assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
         assertThat(response.answer()).contains("confirmation");
 
-        verify(cancellationAgent).execute(argThat(task ->
-                "123".equals(task.orderId())
-                        && task.intent() == IntentType.CANCEL_ORDER
-                        && "Customer requested cancellation".equals(task.reason())));
+        verify(cancellationAgent).execute(argThat(task -> "123".equals(task.orderId())
+                && task.intent() == IntentType.CANCEL_ORDER
+                && "Customer requested cancellation".equals(task.reason())));
 
         verifyNoInteractions(orderAgent, knowledgeAgent);
     }
 
     @Test
-    void shouldReturnSupervisorFailureWhenIntentDetectionFails() {
+    void shouldReturnSupervisorFailureWhenPlanningFails() {
 
         // Given
         var request = new AgentRequest(
                 "Some request",
                 "session-error");
 
-        when(intentService.detectIntent(anyString(), anyList()))
-                .thenThrow(new RuntimeException("Intent detection unavailable"));
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenThrow(new RuntimeException("Planning unavailable"));
 
         // When
         var response = agentService.executeTask(request);
 
         // Then
         assertThat(response.status()).isEqualTo(AgentResponse.Status.FAILED);
-        assertThat(response.answer()).contains("Intent detection unavailable");
+        assertThat(response.answer()).contains("Planning unavailable");
 
         verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
     }
+
 }

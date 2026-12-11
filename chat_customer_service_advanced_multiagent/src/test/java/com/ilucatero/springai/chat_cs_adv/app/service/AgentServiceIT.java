@@ -5,9 +5,11 @@ import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.ilucatero.springai.chat_cs_adv.app.model.AgentRequest;
 import com.ilucatero.springai.chat_cs_adv.app.model.AgentResponse;
 import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
-import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.tool.OrderStatusTool;
 import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
+import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningService;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,7 +66,7 @@ class AgentServiceIT {
     private KnowledgeService knowledgeService;
 
     @MockitoBean
-    private IntentService intentService;
+    private AgentPlanningService planningService;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -151,11 +153,14 @@ class AgentServiceIT {
                 "Donne-moi les informations de ma commande 123.",
                 null);
 
-        when(intentService.detectIntent(anyString(), any()))
-                .thenReturn(new UserIntent(
-                        IntentType.ORDER_STATUS,
-                        "123",
-                        null));
+        when(planningService.createPlan(anyString(), any()))
+                .thenReturn(new AgentPlan(java.util.List.of(
+                        new AgentTask(
+                                "session-test",
+                                "Donne-moi les informations de ma commande 123.",
+                                IntentType.ORDER_STATUS,
+                                "123",
+                                null))));
 
         // When
         var response = agentService.executeTask(request);
@@ -186,11 +191,14 @@ class AgentServiceIT {
                 "Do you offer product exchanges?",
                 null);
 
-        when(intentService.detectIntent(anyString(), any()))
-                .thenReturn(new UserIntent(
-                        IntentType.GENERAL_QUESTION,
-                        null,
-                        null));
+        when(planningService.createPlan(anyString(), any()))
+                .thenReturn(new AgentPlan(java.util.List.of(
+                        new AgentTask(
+                                "session-test",
+                                "Do you offer product exchanges?",
+                                IntentType.GENERAL_QUESTION,
+                                null,
+                                null))));
 
         when(knowledgeService.retrieveContext(anyString()))
                 .thenReturn("");
