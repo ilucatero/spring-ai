@@ -2,6 +2,7 @@ package com.ilucatero.springai.chat_cs_adv_rag.retrieval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import java.util.stream.Stream;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 import com.ilucatero.springai.chat_cs_adv_rag.RagTestConfiguration;
 
 import com.ilucatero.springai.chat_cs_adv_rag.config.RagChunkingConfiguration;
@@ -36,6 +38,8 @@ class KnowledgeRetrievalEvaluationTest {
     private KnowledgeRelevanceService relevanceService;
     @Autowired
     private KnowledgeRerankingService rerankingService;
+    @Autowired
+    private KnowledgeService knowledgeService;
 
     private HybridKnowledgeSearchService hybridSearchService;
     private KnowledgeSearchService searchService;
@@ -328,6 +332,165 @@ class KnowledgeRetrievalEvaluationTest {
                 .isEqualTo(1.0);
     }
 
+    @Test
+    void shouldCompareRetrievalLatency() {
+
+        var vectorLatency = measureLatency(searchService::search);
+
+        var hybridLatency = measureLatency(hybridSearchService::search);
+
+        var rerankingLatency = measureLatency(
+                question -> rerankingService.rerank(question, hybridSearchService.search(question)));
+
+        System.out.println("\n===== RETRIEVAL LATENCY =====");
+
+        printLatency("Vector Search", vectorLatency);
+        printLatency("Hybrid Search", hybridLatency);
+        printLatency("Hybrid + Reranking", rerankingLatency);
+
+        assertValidLatency(vectorLatency);
+        assertValidLatency(hybridLatency);
+        assertValidLatency(rerankingLatency);
+    }
+
+    private void assertValidLatency(RetrievalLatency latency) {
+
+        assertThat(latency.averageMs()).isPositive();
+        assertThat(latency.minMs()).isPositive();
+        assertThat(latency.maxMs()).isPositive();
+
+        assertThat(latency.minMs())
+                .isLessThanOrEqualTo(latency.averageMs());
+
+        assertThat(latency.averageMs())
+                .isLessThanOrEqualTo(latency.maxMs());
+    }
+
+    private void printLatency(String name, RetrievalLatency latency) {
+
+        System.out.printf(
+                "%-20s | Avg: %.2f ms | Min: %.2f ms | Max: %.2f ms%n",
+                name,
+                latency.averageMs(),
+                latency.minMs(),
+                latency.maxMs());
+    }
+
+    @Test
+    void shouldMeasureRerankingLlmCalls() {
+
+        var question = "How many days do customers have to return a product?";
+
+        // ========================================
+        // 1. CACHE FROID
+        // ========================================
+
+        rerankingService.clearCache();
+        rerankingService.resetMetrics();
+
+        var candidates = hybridSearchService.search(question);
+
+        rerankingService.rerank(question, candidates);
+
+        // Capturer les métriques AVANT le reset
+        long coldCalls = rerankingService.getLlmCallCount();
+        long coldCacheHits = rerankingService.getCacheHitCount();
+        long coldInputTokens = rerankingService.getInputTokenCount();
+        long coldOutputTokens = rerankingService.getOutputTokenCount();
+
+        double estimatedCost = calculateEstimatedCost(coldInputTokens, coldOutputTokens);
+        System.out.printf("Estimated cost: $%.8f%n", estimatedCost);
+
+        // ========================================
+        // 2. CACHE CHAUD
+        // ========================================
+
+        rerankingService.resetMetrics();
+
+        rerankingService.rerank(question, candidates);
+
+        long warmCalls = rerankingService.getLlmCallCount();
+        long warmCacheHits = rerankingService.getCacheHitCount();
+        long warmInputTokens = rerankingService.getInputTokenCount();
+        long warmOutputTokens = rerankingService.getOutputTokenCount();
+
+        // ========================================
+        // 3. AFFICHAGE DES RESULTATS
+        // ========================================
+
+        System.out.println("\n===== RERANKING LLM CALLS =====");
+
+        System.out.println("Cold cache | LLM calls: " + coldCalls
+                + " | Cache hits: " + coldCacheHits);
+
+        System.out.println("Warm cache | LLM calls: " + warmCalls
+                + " | Cache hits: " + warmCacheHits);
+
+        System.out.println("\n===== TOKEN USAGE =====");
+
+        System.out.println("Cold cache | Input tokens: " + coldInputTokens
+                + " | Output tokens: " + coldOutputTokens
+                + " | Total: " + (coldInputTokens + coldOutputTokens));
+
+        System.out.println("Warm cache | Input tokens: " + warmInputTokens
+                + " | Output tokens: " + warmOutputTokens
+                + " | Total: " + (warmInputTokens + warmOutputTokens));
+
+        // ========================================
+        // 4. ASSERTIONS
+        // ========================================
+
+        assertThat(coldCalls).isEqualTo(candidates.size());
+        assertThat(coldCacheHits).isZero();
+
+        assertThat(coldInputTokens).isPositive();
+        assertThat(coldOutputTokens).isPositive();
+
+        assertThat(warmCalls).isZero();
+        assertThat(warmCacheHits).isEqualTo(candidates.size());
+
+        assertThat(warmInputTokens).isZero();
+        assertThat(warmOutputTokens).isZero();
+    }
+
+    @Test
+    void shouldMeasureRerankingCostOnBenchmark() {
+
+        rerankingService.clearCache();
+        rerankingService.resetMetrics();
+
+        var cases = evaluationCasesWithExpectedSource()
+                .limit(2)
+                .toList();
+
+        for (var evaluationCase : cases) {
+            var candidates = hybridSearchService.search(evaluationCase.question());
+
+            rerankingService.rerank(evaluationCase.question(), candidates);
+        }
+
+        long llmCalls = rerankingService.getLlmCallCount();
+        long cacheHits = rerankingService.getCacheHitCount();
+        long inputTokens = rerankingService.getInputTokenCount();
+        long outputTokens = rerankingService.getOutputTokenCount();
+
+        double estimatedCost = calculateEstimatedCost(inputTokens, outputTokens);
+
+        System.out.println("\n===== RERANKING COST BENCHMARK =====");
+        System.out.println("Questions: " + cases.size());
+        System.out.println("LLM calls: " + llmCalls);
+        System.out.println("Cache hits: " + cacheHits);
+        System.out.println("Input tokens: " + inputTokens);
+        System.out.println("Output tokens: " + outputTokens);
+        System.out.println("Total tokens: " + (inputTokens + outputTokens));
+
+        System.out.printf("Estimated cost: $%.8f%n", estimatedCost);
+
+        assertThat(llmCalls).isPositive();
+        assertThat(inputTokens).isPositive();
+        assertThat(estimatedCost).isPositive();
+    }
+
     record RetrievalMetrics(double recallAt3, double mrr) {
     }
 
@@ -360,5 +523,151 @@ class KnowledgeRetrievalEvaluationTest {
         return new RetrievalMetrics(
                 (double) successfulRetrievals / cases.size(),
                 totalReciprocalRank / cases.size());
+    }
+
+    @Test
+    void shouldMeasureConditionalRerankingBenchmark() {
+
+        rerankingService.clearCache();
+        rerankingService.resetMetrics();
+
+        var cases = evaluationCasesWithExpectedSource()
+                .limit(2)
+                .toList();
+
+        int rerankingTriggered = 0;
+        int rerankingSkipped = 0;
+
+        long totalDurationNanos = 0;
+
+        relevanceService.resetMetrics();
+
+        for (var evaluationCase : cases) {
+
+            long callsBefore = rerankingService.getLlmCallCount();
+            long hitsBefore = rerankingService.getCacheHitCount();
+
+            long start = System.nanoTime();
+
+            knowledgeService.retrieveContext(evaluationCase.question());
+
+            long duration = System.nanoTime() - start;
+            totalDurationNanos += duration;
+
+            long callsAfter = rerankingService.getLlmCallCount();
+            long hitsAfter = rerankingService.getCacheHitCount();
+
+            boolean rerankingExecuted = callsAfter > callsBefore || hitsAfter > hitsBefore;
+
+            if (rerankingExecuted) {
+                rerankingTriggered++;
+            } else {
+                rerankingSkipped++;
+            }
+
+            System.out.printf(
+                    "Question: %s | Reranking: %s | Latency: %.2f ms%n",
+                    evaluationCase.question(),
+                    rerankingExecuted ? "TRIGGERED" : "SKIPPED",
+                    duration / 1_000_000.0);
+        }
+
+        long relevanceCalls = relevanceService.getLlmCallCount();
+        long relevanceInputTokens = relevanceService.getInputTokenCount();
+        long relevanceOutputTokens = relevanceService.getOutputTokenCount();
+        double relevanceDurationMs = relevanceService.getTotalDurationNanos() / 1_000_000.0;
+        double relevanceCost = calculateEstimatedCost(relevanceInputTokens, relevanceOutputTokens);
+        System.out.println("\n===== RELEVANCE FILTERING =====");
+        System.out.println("LLM calls: " + relevanceCalls);
+        System.out.println("Input tokens: " + relevanceInputTokens);
+        System.out.println("Output tokens: " + relevanceOutputTokens);
+
+        System.out.printf("Duration: %.2f ms%n", relevanceDurationMs);
+        System.out.printf("Estimated cost: $%.8f%n", relevanceCost);
+
+        long llmCalls = rerankingService.getLlmCallCount();
+        long cacheHits = rerankingService.getCacheHitCount();
+        long inputTokens = rerankingService.getInputTokenCount();
+        long outputTokens = rerankingService.getOutputTokenCount();
+
+        double estimatedCost = calculateEstimatedCost(
+                inputTokens,
+                outputTokens);
+
+        double averageLatencyMs = totalDurationNanos / 1_000_000.0 / cases.size();
+
+        System.out.println("\n===== CONDITIONAL RERANKING BENCHMARK =====");
+
+        System.out.println("Questions: " + cases.size());
+        System.out.println("Reranking triggered: " + rerankingTriggered);
+        System.out.println("Reranking skipped: " + rerankingSkipped);
+        System.out.println("LLM calls: " + llmCalls);
+        System.out.println("Cache hits: " + cacheHits);
+
+        System.out.println("Input tokens: " + inputTokens);
+        System.out.println("Output tokens: " + outputTokens);
+
+        System.out.printf("Estimated cost: $%.8f%n", estimatedCost);
+        System.out.printf("Average latency: %.2f ms%n", averageLatencyMs);
+
+        assertThat(rerankingTriggered + rerankingSkipped)
+                .isEqualTo(cases.size());
+
+        assertThat(llmCalls).isGreaterThanOrEqualTo(0);
+        assertThat(inputTokens).isGreaterThanOrEqualTo(0);
+        assertThat(outputTokens).isGreaterThanOrEqualTo(0);
+
+        assertThat(averageLatencyMs).isPositive();
+        assertThat(estimatedCost).isGreaterThanOrEqualTo(0);
+    }
+
+    record RetrievalLatency(double averageMs, double minMs, double maxMs) {
+    }
+
+    private RetrievalLatency measureLatency(Function<String, List<KnowledgeSearchResult>> searchFunction) {
+
+        var durations = new ArrayList<Long>();
+
+        var cases = evaluationCasesWithExpectedSource()
+                .limit(2)
+                .toList();
+        for (var evaluationCase : cases) {
+            long start = System.nanoTime();
+
+            searchFunction.apply(evaluationCase.question());
+
+            long duration = System.nanoTime() - start;
+            durations.add(duration);
+        }
+
+        @SuppressWarnings("null")
+        double average = durations.stream()
+                .mapToLong(Long::longValue)
+                .average()
+                .orElse(0);
+        @SuppressWarnings("null")
+        long min = durations.stream()
+                .mapToLong(Long::longValue)
+                .min()
+                .orElse(0);
+        @SuppressWarnings("null")
+        long max = durations.stream()
+                .mapToLong(Long::longValue)
+                .max()
+                .orElse(0);
+
+        return new RetrievalLatency(
+                average / 1_000_000,
+                min / 1_000_000.0,
+                max / 1_000_000.0);
+    }
+
+    private double calculateEstimatedCost(long inputTokens, long outputTokens) {
+
+        final double INPUT_PRICE_PER_MILLION = 0.30;
+        final double OUTPUT_PRICE_PER_MILLION = 2.50;
+
+        return (inputTokens * INPUT_PRICE_PER_MILLION
+                + outputTokens * OUTPUT_PRICE_PER_MILLION) / 1_000_000;
     }
 }

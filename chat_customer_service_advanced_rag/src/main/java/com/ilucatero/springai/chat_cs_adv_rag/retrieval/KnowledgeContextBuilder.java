@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class KnowledgeContextBuilder {
 
-    public String buildContext(List<KnowledgeSearchResult> results) {
+    public String build(List<KnowledgeSearchResult> results) {
 
         if (results == null || results.isEmpty()) {
             return "";

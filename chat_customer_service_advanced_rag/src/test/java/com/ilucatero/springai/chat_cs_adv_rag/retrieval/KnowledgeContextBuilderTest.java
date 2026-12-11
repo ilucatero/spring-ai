@@ -28,7 +28,7 @@ class KnowledgeContextBuilderTest {
                 new KnowledgeSearchResult(document2, 0.60));
 
         // when
-        var context = builder.buildContext(results);
+        var context = builder.build(results);
 
         // then
         assertTrue(context.contains("return-policy.md"));
@@ -40,7 +40,7 @@ class KnowledgeContextBuilderTest {
     @Test
     void shouldReturnEmptyContextWhenNoResults() {
 
-        var context = builder.buildContext(List.of());
+        var context = builder.build(List.of());
 
         assertTrue(context.isEmpty());
     }

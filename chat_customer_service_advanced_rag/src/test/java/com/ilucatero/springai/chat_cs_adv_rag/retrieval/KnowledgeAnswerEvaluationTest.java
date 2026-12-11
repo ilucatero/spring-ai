@@ -170,4 +170,20 @@ class KnowledgeAnswerEvaluationTest {
         assertThat(result.answerRelevant()).isTrue();
         assertThat(result.overall()).isTrue();
     }
+
+    @Test
+    void shouldAnswerUsingMultiQueryRetrieval() {
+
+        String question = "What is the deadline for sending a product back?";
+
+        String context = knowledgeService.retrieveContext(question);
+
+        System.out.println("===== MULTI-QUERY CONTEXT =====");
+        System.out.println(context);
+
+        assertThat(context).isNotBlank();
+        assertThat(context).contains("30 calendar days");
+        assertThat(context).contains("return-policy.md");
+    }
+
 }

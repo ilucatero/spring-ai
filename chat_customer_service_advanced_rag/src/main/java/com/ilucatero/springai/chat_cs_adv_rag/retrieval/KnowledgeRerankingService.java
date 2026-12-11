@@ -4,6 +4,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.Map;
 
 import org.springframework.ai.chat.client.ChatClient;
@@ -18,15 +19,17 @@ public class KnowledgeRerankingService {
 
     private final ChatClient chatClient;
     private final Map<String, Double> scoreCache = new ConcurrentHashMap<>();
+    private final AtomicLong llmCallCount = new AtomicLong();
+    private final AtomicLong cacheHitCount = new AtomicLong();
+    private final AtomicLong inputTokenCount = new AtomicLong();
+    private final AtomicLong outputTokenCount = new AtomicLong();
 
     public KnowledgeRerankingService(ChatClient.Builder chatClientBuilder) {
         this.chatClient = chatClientBuilder.build();
     }
 
     @SuppressWarnings("null")
-    public List<KnowledgeSearchResult> rerank(
-            String question,
-            List<KnowledgeSearchResult> candidates) {
+    public List<KnowledgeSearchResult> rerank(String question, List<KnowledgeSearchResult> candidates) {
 
         if (candidates == null || candidates.isEmpty()) {
             return List.of();
@@ -35,21 +38,26 @@ public class KnowledgeRerankingService {
         return candidates.stream()
                 .map(candidate -> new KnowledgeSearchResult(
                         candidate.document(),
-                        calculateRelevanceScore(
-                                question,
-                                candidate.document().getText())))
-                .sorted(Comparator.comparingDouble(
-                        KnowledgeSearchResult::score).reversed())
+                        calculateRelevanceScore(question, candidate.document().getText())))
+                .sorted(Comparator.comparingDouble(KnowledgeSearchResult::score).reversed())
                 .limit(TOP_K)
                 .toList();
     }
 
     private double calculateRelevanceScore(String question, String documentContent) {
 
-        String cacheKey = question + "::" + documentContent;
+        var cacheKey = question + "::" + documentContent;
 
-        return scoreCache.computeIfAbsent(cacheKey, key -> calculateScoreWithLlm(question, documentContent));
+        var cachedScore = scoreCache.get(cacheKey);
+        if (cachedScore != null) {
+            cacheHitCount.incrementAndGet();
+            return cachedScore;
+        }
 
+        return scoreCache.computeIfAbsent(cacheKey, key -> {
+            llmCallCount.incrementAndGet();
+            return calculateScoreWithLlm(question, documentContent);
+        });
     }
 
     private double calculateScoreWithLlm(String question, String documentContent) {
@@ -96,10 +104,33 @@ public class KnowledgeRerankingService {
                 Return ONLY one integer between 0 and 10.
                 """.formatted(question, documentContent);
 
-        String response = chatClient.prompt()
+        var chatResponse = chatClient.prompt()
                 .user(prompt)
                 .call()
-                .content();
+                .chatResponse();
+
+        System.out.println("===== CHAT RESPONSE METADATA =====");
+        System.out.println(chatResponse.getMetadata());
+
+        var usage = chatResponse.getMetadata().getUsage();
+
+        System.out.println("===== TOKEN USAGE =====");
+        System.out.println("Usage: " + usage);
+
+        if (usage != null) {
+            System.out.println("Prompt tokens: " + usage.getPromptTokens());
+            System.out.println("Completion tokens: " + usage.getCompletionTokens());
+            System.out.println("Native usage: " + usage.getNativeUsage());
+        }
+
+        if (usage != null) {
+            inputTokenCount.addAndGet(usage.getPromptTokens());
+            outputTokenCount.addAndGet(usage.getCompletionTokens());
+        }
+
+        String response = chatResponse.getResult()
+                .getOutput()
+                .getText();
 
         if (response == null) {
             return 0;
@@ -112,5 +143,32 @@ public class KnowledgeRerankingService {
         }
 
         return Integer.parseInt(matcher.group());
+    }
+
+    public void clearCache() {
+        scoreCache.clear();
+    }
+
+    public long getLlmCallCount() {
+        return llmCallCount.get();
+    }
+
+    public long getCacheHitCount() {
+        return cacheHitCount.get();
+    }
+
+    public long getInputTokenCount() {
+        return inputTokenCount.get();
+    }
+
+    public long getOutputTokenCount() {
+        return outputTokenCount.get();
+    }
+
+    public void resetMetrics() {
+        llmCallCount.set(0);
+        cacheHitCount.set(0);
+        inputTokenCount.set(0);
+        outputTokenCount.set(0);
     }
 }
