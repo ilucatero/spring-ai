@@ -91,15 +91,7 @@ class AgentServiceIT {
 
         wireMock.resetAll();
 
-        when(intentService.detectIntent(anyString(), any()))
-                .thenReturn(new UserIntent(
-                        IntentType.GENERAL_QUESTION,
-                        "123",
-                        null));
-
-        when(knowledgeService.retrieveContext(anyString()))
-                .thenReturn("");
-
+        // First LLM response: request the order status tool.
         wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
                 .inScenario("order-status")
                 .whenScenarioStateIs(Scenario.STARTED)
@@ -129,6 +121,7 @@ class AgentServiceIT {
                         }
                         """.formatted(OrderStatusTool.TOOL_NAME_GET_ORDER))));
 
+        // Second LLM response: formulate the final answer.
         wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
                 .inScenario("order-status")
                 .whenScenarioStateIs("after-tool")
@@ -148,18 +141,21 @@ class AgentServiceIT {
                           }]
                         }
                         """)));
-
-        when(knowledgeService.retrieveContext(anyString()))
-                .thenReturn("");
     }
 
     @Test
-    void shouldCallOrderStatusToolForGeneralQuestion() {
+    void shouldCallOrderStatusToolForOrderQuestion() {
 
         // Given
         var request = new AgentRequest(
                 "Donne-moi les informations de ma commande 123.",
                 null);
+
+        when(intentService.detectIntent(anyString(), any()))
+                .thenReturn(new UserIntent(
+                        IntentType.ORDER_STATUS,
+                        "123",
+                        null));
 
         // When
         var response = agentService.executeTask(request);
@@ -190,26 +186,14 @@ class AgentServiceIT {
                 "Do you offer product exchanges?",
                 null);
 
-        wireMock.resetAll();
+        when(intentService.detectIntent(anyString(), any()))
+                .thenReturn(new UserIntent(
+                        IntentType.GENERAL_QUESTION,
+                        null,
+                        null));
 
-        wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
-                .willReturn(
-                        okJson("""
-                                {
-                                  "id": "chatcmpl-test-no-knowledge",
-                                  "object": "chat.completion",
-                                  "created": 1760000000,
-                                  "model": "gpt-4o-mini",
-                                  "choices": [{
-                                    "index": 0,
-                                    "message": {
-                                      "role": "assistant",
-                                      "content": "I cannot find information about product exchanges in the available knowledge base."
-                                    },
-                                    "finish_reason": "stop"
-                                  }]
-                                }
-                                """)));
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("");
 
         // When
         var response = agentService.executeTask(request);
@@ -219,10 +203,10 @@ class AgentServiceIT {
                 .isEqualTo(AgentResponse.Status.COMPLETED);
 
         assertThat(response.answer())
-                .containsIgnoringCase("cannot find");
+                .containsIgnoringCase("don't have enough relevant information");
 
-        wireMock.verify(1, postRequestedFor(
-                urlPathEqualTo("/chat/completions"))
-                .withRequestBody(containing("No relevant knowledge was found")));
+        // KnowledgeAgent returns directly without calling the LLM.
+        wireMock.verify(0, postRequestedFor(
+                urlPathEqualTo("/chat/completions")));
     }
 }

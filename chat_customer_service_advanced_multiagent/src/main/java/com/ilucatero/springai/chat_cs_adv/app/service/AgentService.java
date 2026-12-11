@@ -1,49 +1,43 @@
 package com.ilucatero.springai.chat_cs_adv.app.service;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Stream;
 
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Service;
 
-import com.ilucatero.springai.chat_cs_adv.app.McpToolRegistry;
 import com.ilucatero.springai.chat_cs_adv.app.model.AgentRequest;
 import com.ilucatero.springai.chat_cs_adv.app.model.AgentResponse;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderUserActionConfirmation;
-import com.ilucatero.springai.chat_cs_adv.app.model.UserIntent;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderToolSet;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
-import com.ilucatero.springai.chat_cs_adv.app.repository.SystemPromptRepository;
-import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
+import com.ilucatero.springai.chat_cs_adv.app.model.CancellationWorkflowContext;
+import com.ilucatero.springai.chat_cs_adv.app.model.ToolExecutionInfo;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
+import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 
 @Service
 public class AgentService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentService.class);
 
-    private final ChatClient chatClient;
     private final ChatMemory chatMemory;
     private final ToolCallingManager toolCallingManager;
     private final OrderRepository orderRepository;
 
     // recorder must be renewed on each session call, no previous state reuse
     private final OrderToolSet orderToolSet;
-    private final McpToolRegistry mcpTools;
 
-    private final IntentService intentService;
     private final OrderCancellationWorkflowService cancellationWorkflowService;
-    private final KnowledgeService knowledgeService;
+    private final SupervisorAgent supervisorAgent;
 
     private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
 
@@ -55,27 +49,19 @@ public class AgentService {
      * parametered limits wont be used
      */
     public AgentService(
-            ChatClient.Builder chatClientBuilder,
             ChatMemory chatMemory,
             OrderRepository orderRepository,
             ToolCallingManager toolCallingManager,
             OrderToolSet orderToolSet,
-            McpToolRegistry mcpTools,
-            IntentService intentService,
-            OrderCancellationWorkflowService cancellationWorkflowService,
-            KnowledgeService knowledgeService) {
+            SupervisorAgent supervisorAgent,
+            OrderCancellationWorkflowService cancellationWorkflowService) {
 
-        this.chatClient = chatClientBuilder.build();
         this.chatMemory = chatMemory;
         this.orderRepository = orderRepository;
-
         this.toolCallingManager = toolCallingManager;
-        this.mcpTools = mcpTools;
         this.orderToolSet = orderToolSet;
-
-        this.intentService = intentService;
+        this.supervisorAgent = supervisorAgent;
         this.cancellationWorkflowService = cancellationWorkflowService;
-        this.knowledgeService = knowledgeService;
     }
 
     /**
@@ -95,68 +81,90 @@ public class AgentService {
      * tool,
      * Spring AI executes the @Tool method and feeds the result back to the model.
      */
+
     public AgentResponse executeTask(AgentRequest request) {
+
         log.info("Executing agent task: {}", request.message());
 
-        // log toolManager config
         inspectToolCallingManager(toolCallingManager);
 
-        final var sessionId = request.sessionId() == null ? createAgentSession() : request.sessionId();
+        // 1. Resolve the session.
+        final var sessionId = request.sessionId() == null
+                ? createAgentSession()
+                : request.sessionId();
+
         activeSessions.add(sessionId);
+
+        // 2. Invalidate any previous pending cancellation.
         invalidatePendingConfirmation(sessionId);
 
-        var intent = intentService.detectIntent(request.message(), chatMemory.get(sessionId));
+        // 3. Retrieve previous conversation history BEFORE adding
+        // the current user message.
+        var conversationHistory = chatMemory.get(sessionId);
 
-        // Add user message to memory
+        // 4. Add the current user message to memory.
         chatMemory.add(sessionId, new UserMessage(request.message()));
-        var response = routeIntent(intent, sessionId, request);
 
+        // 5. Start tool execution recording for this request.
+        orderToolSet.toolExecutionRecorder().start();
+
+        AgentResult agentResult;
+        try {
+            // 6. Delegate orchestration to the Supervisor.
+            agentResult = supervisorAgent.execute(
+                    sessionId,
+                    request.message(),
+                    conversationHistory);
+
+        } catch (Exception exception) {
+            log.error("Supervisor execution failed", exception);
+
+            agentResult = new AgentResult(
+                    "SupervisorAgent",
+                    false,
+                    null,
+                    exception.getMessage(),
+                    null);
+        }
+
+        // 7. Collect tool executions.
+        var toolExecutions = orderToolSet.toolExecutionRecorder().stop();
+
+        // 8. Convert the agent result into the application response.
+        var response = convertAgentResult(
+                agentResult,
+                sessionId,
+                toolExecutions);
+
+        // 9. Store the assistant response in conversation memory.
         chatMemory.add(sessionId, new AssistantMessage(response.answer()));
 
         return response;
     }
 
-    private AgentResponse routeIntent(UserIntent intent, String sessionId, AgentRequest request) {
-        return switch (intent.intent()) {
-            case CANCEL_ORDER ->
-                createCancellationResponse(sessionId, intent);
-            case ORDER_STATUS ->
-                handleOrderStatus(intent.orderId(), sessionId);
-            case GENERAL_QUESTION ->
-                handleGeneralQuestion(sessionId, request.message());
-        };
-    }
+    private AgentResponse convertAgentResult(
+            AgentResult result,
+            String sessionId,
+            List<ToolExecutionInfo> toolExecutions) {
 
-    private void invalidatePendingConfirmation(String sessionId) {
-        try {
-            cancellationWorkflowService.cancelPendingWorkflow(sessionId);
-        } catch (RuntimeException e) {
-            log.warn("Unable to invalidate pending workflows for session {}", sessionId, e);
-        }
-    }
+        // 1. Handle technical failures.
+        if (!result.success()) {
+            String errorMessage = result.error() == null
+                    ? "An unexpected error occurred."
+                    : result.error();
 
-    private AgentResponse createResponse(String sessionId, String message) {
-        return new AgentResponse(
-                message,
-                sessionId,
-                List.of(),
-                AgentResponse.Status.COMPLETED);
-    }
-
-    private AgentResponse createCancellationResponse(String sessionId, UserIntent intent) {
-
-        if (intent.orderId() == null || intent.orderId().isBlank()) {
-            return createResponse(
+            return new AgentResponse(
+                    "I encountered an error: " + errorMessage,
                     sessionId,
-                    "Can you please provide the order number you wish to cancel? I need it to check if the cancellation is possible.");
+                    toolExecutions,
+                    AgentResponse.Status.FAILED);
         }
 
-        try {
-            // get order before workflow runs, to avoid creating a workflow if an exception
-            // occurs
-            var order = orderRepository.get(intent.orderId());
+        // 2. Check whether the CancellationAgent started a workflow.
+        if (result.data() instanceof CancellationWorkflowContext context) {
 
-            var context = cancellationWorkflowService.startCancellation(intent.orderId(), sessionId);
+            // Retrieve additional order information needed by the API.
+            var order = orderRepository.get(context.orderId());
 
             var confirmation = new OrderUserActionConfirmation(
                     context.confirmationId(),
@@ -165,91 +173,27 @@ public class AgentService {
                     context.orderStatus().name(),
                     order.deliveryDetails);
 
-            var message = "The order %s is eligible for cancellation. Please confirm before proceeding."
-                    .formatted(context.orderId());
-
             return new AgentResponse(
-                    message,
+                    result.response(),
                     sessionId,
-                    List.of(),
+                    toolExecutions,
                     AgentResponse.Status.COMPLETED,
                     confirmation);
-
-        } catch (IllegalStateException e) {
-            log.info("Cancellation rejected: {}", e.getMessage());
-            return createResponse(sessionId, e.getMessage());
-        }
-    }
-
-    private AgentResponse handleOrderStatus(String orderId, String sessionId) {
-
-        if (orderId == null || orderId.isBlank()) {
-            return createResponse(
-                    sessionId,
-                    "Could you please provide your order number?");
         }
 
-        var order = orderRepository.get(orderId);
-        var message = "The status of order %s is: %s.".formatted(orderId, order.status);
-
+        // 3. Standard response.
         return new AgentResponse(
-                message,
+                result.response(),
                 sessionId,
-                List.of(),
+                toolExecutions,
                 AgentResponse.Status.COMPLETED);
     }
 
-    private AgentResponse handleGeneralQuestion(String sessionId, String message) {
-
-        orderToolSet.toolExecutionRecorder().start();
-
+    private void invalidatePendingConfirmation(String sessionId) {
         try {
-
-            // 1. Get conversation history
-            var messages = chatMemory.get(sessionId);
-
-            // 2. Prepare tools
-            var toolObjects = Stream.concat(
-                    Stream.of(orderToolSet.getTools()),
-                    Arrays.stream(mcpTools.getToolCallbacks()))
-                    .toArray();
-
-            // 3. Retrieve relevant RAG context
-            var knowledgeContext = knowledgeService.retrieveContext(message);
-
-            // 4. Build the complete system prompt
-            var systemPrompt = SystemPromptRepository.getSystemPrompt()
-                    + SystemPromptRepository.getKnowledgeInstructions()
-                    + SystemPromptRepository.getKnowledgeContext(knowledgeContext);
-
-            // 5. Call the LLM
-            var answer = chatClient
-                    .prompt()
-                    .system(systemPrompt)
-                    .messages(messages)
-                    .tools(toolObjects)
-                    .call()
-                    .content();
-
-            var toolExecutions = orderToolSet.toolExecutionRecorder().stop();
-
-            log.info("Agent completed task successfully with {} tool execution(s)", toolExecutions.size());
-
-            return new AgentResponse(
-                    answer,
-                    sessionId,
-                    toolExecutions,
-                    AgentResponse.Status.COMPLETED);
-
-        } catch (Exception e) {
-            var toolExecutions = orderToolSet.toolExecutionRecorder().stop();
-            log.error("Agent task execution failed", e);
-
-            return new AgentResponse(
-                    "I encountered an error: " + e.getMessage(),
-                    sessionId,
-                    toolExecutions,
-                    AgentResponse.Status.FAILED);
+            cancellationWorkflowService.cancelPendingWorkflow(sessionId);
+        } catch (RuntimeException e) {
+            log.warn("Unable to invalidate pending workflows for session {}", sessionId, e);
         }
     }
 
