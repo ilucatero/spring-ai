@@ -17,7 +17,7 @@
     <module>chat_customer_service_advanced</module>
     <module>chat_customer_service_advanced_rag</module>
     <module>chat_customer_service_advanced_workflow</module>
-
+    <module>chat_customer_service_advanced_multiagent</module>
   </modules>
 
   <properties>

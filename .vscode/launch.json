@@ -36,5 +36,12 @@
       "mainClass": "${workspaceFolder}/chat_customer_service_advanced_workflow/src/main/java/com/ilucatero/springai/chat_cs_adv/app/Application.java",
       "cwd": "${workspaceFolder}/chat_customer_service_advanced_workflow"
     },
+    {
+      "type": "java",
+      "name": "Spring AI : Customer Service Advanced (Multi-Agent)",
+      "request": "launch",
+      "mainClass": "${workspaceFolder}/chat_customer_service_advanced_multiagent/src/main/java/com/ilucatero/springai/chat_cs_adv/app/Application.java",
+      "cwd": "${workspaceFolder}/chat_customer_service_advanced_multiagent"
+    }
   ]
 }
