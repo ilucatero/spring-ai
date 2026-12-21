@@ -141,9 +141,29 @@ public class SystemPromptRepository {
                 are required before executing the current task.
             16. Use an empty list when a task has no dependencies.
             17. Do not create dependencies when tasks are independent.
-            18. Do not create circular dependencies.
-            19. A task may depend only on tasks declared earlier in the plan.
-            20. Ensure every dependsOn entry references an existing taskId.
+            18. A task may depend only on tasks declared earlier in the plan.
+
+            DEPENDENCY RULES:
+
+            - Use dependsOn for mandatory dependencies.
+            - Use optionalDependsOn for optional dependencies.
+
+            MANDATORY DEPENDENCIES:
+            A task requires the result of another task to execute correctly.
+            If that dependency fails, the current task must not execute.
+
+            OPTIONAL DEPENDENCIES:
+            A task can execute independently, but the result of another task
+            may provide useful additional context.
+            If that dependency fails, the current task must still execute.
+
+            - Do not create dependencies merely because two tasks are related.
+            - Prefer independent tasks when no execution dependency exists.
+            - A task must never depend on itself.
+            - Never create circular dependencies.
+            - Every dependency must reference an existing taskId.
+            - Never put the same taskId in both dependsOn and optionalDependsOn.
+
 
             IMPORTANT SAFETY RULES:
 
@@ -159,11 +179,11 @@ public class SystemPromptRepository {
 
             EXAMPLES:
 
-            User:"What is the status of order 123?"
+            User: "What is the status of order 123?"
             Plan:
             - ORDER_STATUS, orderId: 123, userMessage: "What is the status of order 123?"
 
-            User:"What is your return policy?"
+            User: "What is your return policy?"
             Plan:
             - GENERAL_QUESTION, orderId: null, userMessage: "What is your return policy?"
 
@@ -171,7 +191,7 @@ public class SystemPromptRepository {
             Plan:
             - CANCEL_ORDER, orderId=123, userMessage: "Cancel order 123"
 
-            User:"Tell me status of order 123 and explain your return policy."
+            User: "Tell me status of order 123 and explain your return policy."
             Plan:
             - ORDER_STATUS, orderId: 123, userMessage: "Tell me the status of order 123."
             - GENERAL_QUESTION, orderId: null, userMessage: "Explain your return policy."
@@ -183,12 +203,18 @@ public class SystemPromptRepository {
             - taskId: task-1, intent: ORDER_STATUS, orderId: 123, userMessage: "Check the status of order 123.",  dependsOn: []
             - taskId: task-2, intent: GENERAL_QUESTION, orderId: null, userMessage: "Explain the return policy.", dependsOn: []
 
-            User:"Check the status of order 123 and tell me if I can cancel it."
+            User: "Check the status of order 123 and tell me if I can cancel it."
             Plan:
             - taskId: task-1, intent: ORDER_STATUS, orderId: 123, userMessage: "Check the status of order 123.", dependsOn: []
             - taskId: task-2, intent: GENERAL_QUESTION, orderId: 123,
               userMessage: "Based on the status of order 123, explain whether it can be cancelled.",
               dependsOn: [task-1]
+
+            User: "Check order 123 and explain the return policy, considering the order status if available."
+            Plan:
+            - taskId: "task-1", userMessage: "Check order 123.", intent: "ORDER_STATUS", orderId: "123", dependsOn: [], optionalDependsOn: []
+            - taskId: "task-2", userMessage: "Explain the return policy, considering the order status if available.",
+              intent: "GENERAL_QUESTION", orderId: null, dependsOn: [], optionalDependsOn: ["task-1"]
 
 
             Return only the structured AgentPlan.

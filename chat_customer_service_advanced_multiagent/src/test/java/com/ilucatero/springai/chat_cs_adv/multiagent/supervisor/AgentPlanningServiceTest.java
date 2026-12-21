@@ -12,6 +12,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
@@ -290,6 +291,84 @@ class AgentPlanningServiceTest {
         // Then
         assertThat(result).isNotNull();
         assertThat(result.tasks()).isEmpty();
+
+        verify(callResponse).entity(AgentPlan.class);
+    }
+
+    @Test
+    void shouldIncludeOptionalDependencyRulesInPlanningPrompt() {
+
+        // Given
+        var userMessage = "Check order 123 and explain the return policy.";
+
+        var expectedPlan = new AgentPlan(List.of());
+
+        var promptSpec = mock(ChatClient.ChatClientRequestSpec.class);
+        var callResponse = mock(ChatClient.CallResponseSpec.class);
+
+        when(chatClient.prompt()).thenReturn(promptSpec);
+        when(promptSpec.system(anyString())).thenReturn(promptSpec);
+        when(promptSpec.messages(anyList())).thenReturn(promptSpec);
+        when(promptSpec.user(userMessage)).thenReturn(promptSpec);
+        when(promptSpec.call()).thenReturn(callResponse);
+        when(callResponse.entity(AgentPlan.class)).thenReturn(expectedPlan);
+
+        // When
+        planningService.createPlan(userMessage, List.of());
+
+        // Then
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+
+        verify(promptSpec).system(promptCaptor.capture());
+
+        assertThat(promptCaptor.getValue())
+                .contains("optionalDependsOn")
+                .contains("dependsOn for mandatory dependencies")
+                .contains("optionalDependsOn for optional dependencies")
+                .contains("If that dependency fails, the current task must still execute.");
+    }
+
+    @Test
+    void shouldPreserveOptionalDependenciesInAgentPlan() {
+
+        // Given
+        var optionalDependencies = List.of("task-1");
+
+        var task = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the return policy using the order status if available.",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                optionalDependencies,
+                List.of());
+
+        var expectedPlan = new AgentPlan(List.of(task));
+
+        var promptSpec = mock(ChatClient.ChatClientRequestSpec.class);
+        var callResponse = mock(ChatClient.CallResponseSpec.class);
+
+        when(chatClient.prompt()).thenReturn(promptSpec);
+        when(promptSpec.system(anyString())).thenReturn(promptSpec);
+        when(promptSpec.messages(anyList())).thenReturn(promptSpec);
+        when(promptSpec.user(anyString())).thenReturn(promptSpec);
+        when(promptSpec.call()).thenReturn(callResponse);
+        when(callResponse.entity(AgentPlan.class)).thenReturn(expectedPlan);
+
+        // When
+        var result = planningService.createPlan(
+                "Check order 123 and explain the return policy.",
+                List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.tasks()).hasSize(1);
+        assertThat(result.tasks().get(0).optionalDependsOn())
+                .containsExactly("task-1");
+        assertThat(result.tasks().get(0).dependsOn()).isEmpty();
 
         verify(callResponse).entity(AgentPlan.class);
     }
