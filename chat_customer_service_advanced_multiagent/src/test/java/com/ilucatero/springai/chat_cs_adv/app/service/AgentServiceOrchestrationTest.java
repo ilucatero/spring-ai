@@ -29,8 +29,8 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningService;
+import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentResponseSynthesizer;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
-
 
 class AgentServiceOrchestrationTest {
 
@@ -40,6 +40,7 @@ class AgentServiceOrchestrationTest {
     private OrderAgent orderAgent;
     private KnowledgeAgent knowledgeAgent;
     private CancellationAgent cancellationAgent;
+    private AgentResponseSynthesizer responseSynthesizer;
 
     private ChatMemory chatMemory;
 
@@ -57,6 +58,7 @@ class AgentServiceOrchestrationTest {
         orderAgent = mock(OrderAgent.class);
         knowledgeAgent = mock(KnowledgeAgent.class);
         cancellationAgent = mock(CancellationAgent.class);
+        responseSynthesizer = mock(AgentResponseSynthesizer.class);
 
         // A real recorder is required by AgentService.
         var recorder = new ToolExecutionInfo.Recorder();
@@ -69,7 +71,8 @@ class AgentServiceOrchestrationTest {
                 planningService,
                 orderAgent,
                 knowledgeAgent,
-                cancellationAgent);
+                cancellationAgent,
+                responseSynthesizer);
 
         agentService = new AgentService(
                 chatMemory,
@@ -228,4 +231,157 @@ class AgentServiceOrchestrationTest {
 
         verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
     }
+
+    @Test
+    void shouldSynthesizeResponsesWhenMultipleAgentsAreExecuted() {
+
+        // Given
+        var request = new AgentRequest(
+                "What is the status of order 123 and what is your return policy?",
+                "session-multi-agent");
+
+        var orderResult = new AgentResult(
+                "OrderAgent",
+                true,
+                "Order 123 is shipped.",
+                null,
+                null);
+
+        var knowledgeResult = new AgentResult(
+                "KnowledgeAgent",
+                true,
+                "Customers have 30 days to return products.",
+                null,
+                null);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        new AgentTask(
+                                "task-1",
+                                "session-multi-agent",
+                                "What is the status of order 123?",
+                                IntentType.ORDER_STATUS,
+                                "123",
+                                null,
+                                List.of(),
+                                List.of()),
+                        new AgentTask(
+                                "task-2",
+                                "session-multi-agent",
+                                "What is your return policy?",
+                                IntentType.GENERAL_QUESTION,
+                                null,
+                                null,
+                                List.of(),
+                                List.of()))));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(orderResult);
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(knowledgeResult);
+
+        when(responseSynthesizer.synthesize(
+                eq(request.message()),
+                anyList()))
+                .thenReturn(
+                        "Order 123 is shipped. Customers have 30 days to return products.");
+
+        // When
+        var response = agentService.executeTask(request);
+
+        // Then
+        assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
+
+        assertThat(response.answer())
+                .contains("Order 123")
+                .contains("30 days");
+
+        verify(orderAgent).execute(any(AgentTask.class));
+        verify(knowledgeAgent).execute(any(AgentTask.class));
+
+        verify(responseSynthesizer).synthesize(
+                eq(request.message()),
+                argThat(results -> results.size() == 2
+                        && results.stream().allMatch(AgentResult::success)));
+
+        verifyNoInteractions(cancellationAgent);
+    }
+
+    @Test
+    void shouldPassOrderResultToDependentKnowledgeAgent() {
+
+        // Given
+        var request = new AgentRequest(
+                "Check order 123 and tell me if it can be cancelled.",
+                "session-dependent");
+
+        var orderResult = new AgentResult(
+                "OrderAgent",
+                true,
+                "Order 123 has status PROCESSING.",
+                null,
+                null);
+
+        var knowledgeResult = new AgentResult(
+                "KnowledgeAgent",
+                true,
+                "Order 123 is currently PROCESSING and can be cancelled.",
+                null,
+                null);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        new AgentTask(
+                                "task-1",
+                                "session-dependent",
+                                "Check the status of order 123.",
+                                IntentType.ORDER_STATUS,
+                                "123",
+                                null,
+                                List.of(),
+                                List.of()),
+                        new AgentTask(
+                                "task-2",
+                                "session-dependent",
+                                "Determine whether order 123 can be cancelled.",
+                                IntentType.GENERAL_QUESTION,
+                                "123",
+                                null,
+                                List.of(),
+                                List.of("task-1")))));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(orderResult);
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(knowledgeResult);
+
+        when(responseSynthesizer.synthesize(anyString(), anyList()))
+                .thenReturn(
+                        "Order 123 is PROCESSING and can be cancelled.");
+
+        // When
+        var response = agentService.executeTask(request);
+
+        // Then
+        assertThat(response.status()).isEqualTo(AgentResponse.Status.COMPLETED);
+
+        assertThat(response.answer())
+                .contains("PROCESSING")
+                .contains("cancelled");
+
+        verify(orderAgent).execute(any(AgentTask.class));
+
+        verify(knowledgeAgent).execute(argThat(task -> task.dependencyResults().size() == 1
+                && task.dependencyResults().get(0).equals(orderResult)
+                && task.dependsOn().contains("task-1")));
+
+        verify(responseSynthesizer).synthesize(
+                eq(request.message()),
+                anyList());
+
+        verifyNoInteractions(cancellationAgent);
+    }
+
 }

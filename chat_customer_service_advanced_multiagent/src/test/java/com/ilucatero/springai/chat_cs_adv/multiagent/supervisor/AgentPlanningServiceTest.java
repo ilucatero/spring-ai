@@ -208,7 +208,6 @@ class AgentPlanningServiceTest {
         verify(callResponse).entity(AgentPlan.class);
     }
 
-    @SuppressWarnings("null")
     @Test
     void shouldCreatePlanWithTaskDependencies() {
 
@@ -266,4 +265,33 @@ class AgentPlanningServiceTest {
         verify(promptSpec).messages(List.of());
         verify(callResponse).entity(AgentPlan.class);
     }
+
+    @Test
+    void shouldReturnEmptyPlanWhenLlmReturnsNoTasks() {
+
+        // Given
+        var userMessage = "What is the status of order 123?";
+
+        var expectedPlan = new AgentPlan(List.of());
+
+        var promptSpec = mock(ChatClient.ChatClientRequestSpec.class);
+        var callResponse = mock(ChatClient.CallResponseSpec.class);
+
+        when(chatClient.prompt()).thenReturn(promptSpec);
+        when(promptSpec.system(anyString())).thenReturn(promptSpec);
+        when(promptSpec.messages(anyList())).thenReturn(promptSpec);
+        when(promptSpec.user(userMessage)).thenReturn(promptSpec);
+        when(promptSpec.call()).thenReturn(callResponse);
+        when(callResponse.entity(AgentPlan.class)).thenReturn(expectedPlan);
+
+        // When
+        var result = planningService.createPlan(userMessage, List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.tasks()).isEmpty();
+
+        verify(callResponse).entity(AgentPlan.class);
+    }
+
 }

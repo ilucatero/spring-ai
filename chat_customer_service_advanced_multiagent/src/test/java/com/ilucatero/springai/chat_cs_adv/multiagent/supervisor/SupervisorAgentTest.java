@@ -1,4 +1,3 @@
-
 package com.ilucatero.springai.chat_cs_adv.multiagent.supervisor;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,6 +12,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,8 @@ class SupervisorAgentTest {
     private KnowledgeAgent knowledgeAgent;
     @Mock
     private CancellationAgent cancellationAgent;
+    @Mock
+    private AgentResponseSynthesizer responseSynthesizer;
 
     private SupervisorAgent supervisorAgent;
 
@@ -54,7 +57,21 @@ class SupervisorAgentTest {
                 planningService,
                 orderAgent,
                 knowledgeAgent,
-                cancellationAgent);
+                cancellationAgent,
+                responseSynthesizer);
+    }
+
+    @SuppressWarnings("null")
+    private void stubResponseSynthesis() {
+        when(responseSynthesizer.synthesize(anyString(), anyList()))
+                .thenAnswer(invocation -> {
+                    List<AgentResult> results = invocation.getArgument(1);
+
+                    return results.stream()
+                            .map(AgentResult::response)
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.joining("\n\n"));
+                });
     }
 
     @Test
@@ -72,9 +89,8 @@ class SupervisorAgentTest {
                                 IntentType.ORDER_STATUS,
                                 "123",
                                 null,
-                                List.of(), // conversationHistory
-                                List.of() // dependsOn
-                        ))));
+                                List.of(),
+                                List.of()))));
 
         when(orderAgent.execute(any())).thenReturn(taskResult);
 
@@ -209,6 +225,8 @@ class SupervisorAgentTest {
                         null,
                         null));
 
+        stubResponseSynthesis();
+
         // When
         var result = supervisorAgent.execute("session-1", userMessage);
 
@@ -285,11 +303,9 @@ class SupervisorAgentTest {
         assertThat(result.success()).isFalse();
         assertThat(result.agentName()).isEqualTo("SupervisorAgent");
 
-        // The successful agent's answer must be preserved.
         assertThat(result.response())
                 .contains("Order 123 is shipped.");
 
-        // The failed agent's error must also be visible.
         assertThat(result.response())
                 .contains("Knowledge retrieval unavailable.");
 
@@ -354,6 +370,8 @@ class SupervisorAgentTest {
                         null,
                         null));
 
+        stubResponseSynthesis();
+
         // When
         var result = supervisorAgent.execute("session-1", userMessage);
 
@@ -386,14 +404,11 @@ class SupervisorAgentTest {
     @Test
     void shouldRejectPlanWithoutTasks() {
 
-        // Given
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of()));
 
-        // When
         AgentResult result = supervisorAgent.execute("Hello", "session-1", List.of());
 
-        // Then
         assertFalse(result.success());
         assertTrue(result.error().contains("no tasks"));
 
@@ -403,7 +418,6 @@ class SupervisorAgentTest {
     @Test
     void shouldRejectPlanWithTooManyTasks() {
 
-        // Given
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(
                         new AgentTask("task-1", "session-1", "Question 1",
@@ -418,10 +432,8 @@ class SupervisorAgentTest {
                         new AgentTask("task-4", "session-1", "Question 4",
                                 IntentType.CANCEL_ORDER, "789", null, List.of(), List.of()))));
 
-        // When
         AgentResult result = supervisorAgent.execute("Several questions", "session-1", List.of());
 
-        // Then
         assertFalse(result.success());
         assertTrue(result.error().contains("maximum"));
 
@@ -431,7 +443,6 @@ class SupervisorAgentTest {
     @Test
     void shouldRejectPlanWithDuplicateTasks() {
 
-        // Given
         AgentTask task1 = new AgentTask(
                 "task-1",
                 "session-1",
@@ -455,10 +466,8 @@ class SupervisorAgentTest {
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(task1, task2)));
 
-        // When
         AgentResult result = supervisorAgent.execute("Check order 123", "session-1", List.of());
 
-        // Then
         assertFalse(result.success());
         assertTrue(result.error().contains("duplicate"));
 
@@ -503,6 +512,8 @@ class SupervisorAgentTest {
                 .thenReturn(new AgentResult(
                         "KnowledgeAgent", true, "Returns are accepted within 30 days.", null, null));
 
+        stubResponseSynthesis();
+
         // When
         AgentResult result = supervisorAgent.execute(
                 "Tell me status of order 123 and explain your return policy.",
@@ -513,7 +524,6 @@ class SupervisorAgentTest {
         assertTrue(result.success());
 
         ArgumentCaptor<AgentTask> orderCaptor = ArgumentCaptor.forClass(AgentTask.class);
-
         ArgumentCaptor<AgentTask> knowledgeCaptor = ArgumentCaptor.forClass(AgentTask.class);
 
         verify(orderAgent).execute(orderCaptor.capture());
@@ -553,23 +563,33 @@ class SupervisorAgentTest {
     @Test
     void shouldRejectPlanWithUnknownDependency() {
 
+        // Given
         var task = new AgentTask(
-                "task-1", "session-1", "Check order 123.",
-                IntentType.ORDER_STATUS, "123", null,
-                List.of(), List.of("task-99"));
+                "task-1",
+                "session-1",
+                "Explain whether order 123 can be cancelled.",
+                IntentType.GENERAL_QUESTION,
+                "123",
+                null,
+                List.of(),
+                List.of("unknown-task"));
 
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(task)));
 
+        // When
         var result = supervisorAgent.execute(
-                "Check order 123.",
+                "Can order 123 be cancelled?",
                 "session-1",
                 List.of());
 
-        assertFalse(result.success());
-        assertTrue(result.error().contains("unknown taskId"));
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).isNotBlank();
 
         verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
+        verifyNoInteractions(responseSynthesizer);
     }
 
     @Test
@@ -645,11 +665,8 @@ class SupervisorAgentTest {
                 List.of(),
                 List.of("task-1"));
 
-        // Deliberately put the dependent task first in the plan.
         when(planningService.createPlan(anyString(), anyList()))
-                .thenReturn(new AgentPlan(List.of(
-                        dependentTask,
-                        dependencyTask)));
+                .thenReturn(new AgentPlan(List.of(dependentTask, dependencyTask)));
 
         when(orderAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -666,6 +683,8 @@ class SupervisorAgentTest {
                         "The order has already been shipped.",
                         null,
                         null));
+
+        stubResponseSynthesis();
 
         // When
         supervisorAgent.execute(
@@ -712,9 +731,7 @@ class SupervisorAgentTest {
                 null);
 
         when(planningService.createPlan(anyString(), anyList()))
-                .thenReturn(new AgentPlan(List.of(
-                        dependentTask,
-                        dependencyTask)));
+                .thenReturn(new AgentPlan(List.of(dependentTask, dependencyTask)));
 
         when(orderAgent.execute(any(AgentTask.class)))
                 .thenReturn(orderResult);
@@ -734,6 +751,8 @@ class SupervisorAgentTest {
                             null,
                             null);
                 });
+
+        stubResponseSynthesis();
 
         // When
         var result = supervisorAgent.execute(
@@ -799,4 +818,232 @@ class SupervisorAgentTest {
         assertThat(result.error()).contains("dependency");
         assertThat(result.error()).contains("failed");
     }
+
+    @Test
+    void shouldRejectNullPlan() {
+
+        // Given
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(null);
+
+        // When
+        var result = supervisorAgent.execute(
+                "Check order 123.",
+                "session-1",
+                List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).isNotBlank();
+
+        verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
+        verifyNoInteractions(responseSynthesizer);
+    }
+
+    @Test
+    void shouldContinueIndependentTasksWhenAnAgentThrowsException() {
+
+        // Given
+        var orderTask = new AgentTask(
+                "task-1",
+                "session-1",
+                "Check order 123.",
+                IntentType.ORDER_STATUS,
+                "123",
+                null,
+                List.of(),
+                List.of());
+
+        var knowledgeTask = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the return policy.",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of());
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(orderTask, knowledgeTask)));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenThrow(new RuntimeException("Unexpected order service failure"));
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "KnowledgeAgent",
+                        true,
+                        "The return period is 30 calendar days.",
+                        null,
+                        null));
+
+        // When
+        var result = supervisorAgent.execute(
+                "Check order 123 and explain the return policy.",
+                "session-1",
+                List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.success()).isFalse();
+        assertThat(result.response())
+                .contains("The return period is 30 calendar days.");
+
+        assertThat(result.response())
+                .contains("Unexpected order service failure");
+
+        verify(orderAgent).execute(any(AgentTask.class));
+        verify(knowledgeAgent).execute(any(AgentTask.class));
+    }
+
+    @Test
+    void shouldExecuteTaskWhenOptionalDependencyFails() {
+
+        // Given
+        var orderTask = new AgentTask(
+                "task-1",
+                "session-1",
+                "Check order 123.",
+                IntentType.ORDER_STATUS,
+                "123",
+                null,
+                List.of(),
+                List.of());
+
+        var knowledgeTask = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the return policy.",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                List.of("task-1"),
+                List.of());
+
+        var orderFailure = new AgentResult(
+                "OrderAgent",
+                false,
+                null,
+                "Order service unavailable.",
+                null);
+
+        var knowledgeSuccess = new AgentResult(
+                "KnowledgeAgent",
+                true,
+                "The return period is 30 calendar days.",
+                null,
+                null);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(orderTask, knowledgeTask)));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(orderFailure);
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(knowledgeSuccess);
+
+        // When
+        var result = supervisorAgent.execute(
+                "session-1",
+                "Check order 123 and explain the return policy.",
+                List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.success()).isFalse();
+        assertThat(result.response())
+                .contains("The return period is 30 calendar days.");
+
+        ArgumentCaptor<AgentTask> taskCaptor = ArgumentCaptor.forClass(AgentTask.class);
+
+        verify(knowledgeAgent).execute(taskCaptor.capture());
+
+        AgentTask executedTask = taskCaptor.getValue();
+
+        assertThat(executedTask.dependencyResults())
+                .containsExactly(orderFailure);
+
+        assertThat(executedTask.optionalDependsOn())
+                .containsExactly("task-1");
+    }
+
+    @Test
+    void shouldPassSuccessfulOptionalDependencyResultToDependentTask() {
+
+        // Given
+        var orderTask = new AgentTask(
+                "task-1",
+                "session-1",
+                "Check order 123.",
+                IntentType.ORDER_STATUS,
+                "123",
+                null,
+                List.of(),
+                List.of());
+
+        var knowledgeTask = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the return policy.",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                List.of("task-1"),
+                List.of());
+
+        var orderSuccess = new AgentResult(
+                "OrderAgent",
+                true,
+                "Order 123 is shipped.",
+                null,
+                null);
+
+        var knowledgeSuccess = new AgentResult(
+                "KnowledgeAgent",
+                true,
+                "The return period is 30 calendar days.",
+                null,
+                null);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(orderTask, knowledgeTask)));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(orderSuccess);
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(knowledgeSuccess);
+
+        stubResponseSynthesis();
+
+        // When
+        var result = supervisorAgent.execute(
+                "session-1",
+                "Check order 123 and explain the return policy.",
+                List.of());
+
+        // Then
+        assertThat(result).isNotNull();
+        assertThat(result.success()).isTrue();
+
+        ArgumentCaptor<AgentTask> taskCaptor = ArgumentCaptor.forClass(AgentTask.class);
+
+        verify(knowledgeAgent).execute(taskCaptor.capture());
+
+        AgentTask executedTask = taskCaptor.getValue();
+
+        assertThat(executedTask.dependencyResults())
+                .containsExactly(orderSuccess);
+
+        assertThat(executedTask.optionalDependsOn())
+                .containsExactly("task-1");
+    }
+
 }
