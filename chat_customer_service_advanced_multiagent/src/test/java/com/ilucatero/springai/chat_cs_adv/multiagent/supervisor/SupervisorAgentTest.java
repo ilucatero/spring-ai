@@ -33,6 +33,7 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.TaskPriority;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 
 @ExtendWith(MockitoExtension.class)
@@ -1044,6 +1045,84 @@ class SupervisorAgentTest {
 
         assertThat(executedTask.optionalDependsOn())
                 .containsExactly("task-1");
+    }
+
+    @Test
+    void shouldExecuteHighPriorityTaskBeforeLowPriorityTask() {
+
+        // Given
+        AgentTask lowPriorityTask = new AgentTask(
+                "task-1", "session-1", "Check order 123",
+                IntentType.ORDER_STATUS, "123", null,
+                List.of(), List.of(), List.of(), List.of(),
+                TaskPriority.LOW);
+
+        AgentTask highPriorityTask = new AgentTask(
+                "task-2", "session-1", "Check return policy",
+                IntentType.GENERAL_QUESTION, null, null,
+                List.of(), List.of(), List.of(), List.of(),
+                TaskPriority.HIGH);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        lowPriorityTask,
+                        highPriorityTask)));
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "KnowledgeAgent", true, "Policy answer", null, null));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "OrderAgent", true, "Order answer", null, null));
+
+        // When
+        supervisorAgent.execute("session-1", "Check order and policy", List.of());
+
+        // Then
+        InOrder inOrder = inOrder(knowledgeAgent, orderAgent);
+
+        inOrder.verify(knowledgeAgent).execute(any(AgentTask.class));
+        inOrder.verify(orderAgent).execute(any(AgentTask.class));
+    }
+
+    @Test
+    void shouldExecuteDependencyBeforeHighPriorityDependentTask() {
+
+        // Given
+        AgentTask lowPriorityTask = new AgentTask(
+                "task-1", "session-1", "Check order 123",
+                IntentType.ORDER_STATUS, "123", null,
+                List.of(), List.of(), List.of(), List.of(),
+                TaskPriority.LOW);
+
+        AgentTask highPriorityTask = new AgentTask(
+                "task-2", "session-1", "Explain the order status",
+                IntentType.GENERAL_QUESTION, null, null,
+                List.of(), List.of("task-1"), List.of(), List.of(),
+                TaskPriority.HIGH);
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(
+                        highPriorityTask,
+                        lowPriorityTask)));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "OrderAgent", true, "Order answer", null, null));
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "KnowledgeAgent", true, "Knowledge answer", null, null));
+
+        // When
+        supervisorAgent.execute("session-1", "Explain order 123", List.of());
+
+        // Then
+        InOrder inOrder = inOrder(orderAgent, knowledgeAgent);
+
+        inOrder.verify(orderAgent).execute(any(AgentTask.class));
+        inOrder.verify(knowledgeAgent).execute(any(AgentTask.class));
     }
 
 }

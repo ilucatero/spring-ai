@@ -2,6 +2,7 @@
 package com.ilucatero.springai.chat_cs_adv.multiagent.supervisor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,6 +24,7 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.SupervisorExecutionData;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.TaskPriority;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 
 @Component
@@ -469,18 +471,27 @@ public class SupervisorAgent {
             tasksById.put(task.taskId(), task);
         }
 
+        // Sort tasks by priority before resolving dependencies.
+        List<AgentTask> prioritizedTasks = tasks.stream()
+                .sorted(Comparator.comparingInt(task -> getPriorityOrder(task.priority())))
+                .toList();
+
         List<AgentTask> orderedTasks = new ArrayList<>();
         Set<String> visited = new HashSet<>();
 
-        for (AgentTask task : tasks) {
-            addTaskAfterDependencies(
-                    task,
-                    tasksById,
-                    visited,
-                    orderedTasks);
+        for (AgentTask task : prioritizedTasks) {
+            addTaskAfterDependencies(task, tasksById, visited, orderedTasks);
         }
 
         return orderedTasks;
+    }
+
+    private int getPriorityOrder(TaskPriority priority) {
+        return switch (priority) {
+            case HIGH -> 0;
+            case NORMAL -> 1;
+            case LOW -> 2;
+        };
     }
 
     /**

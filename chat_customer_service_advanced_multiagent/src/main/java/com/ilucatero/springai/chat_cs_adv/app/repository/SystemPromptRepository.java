@@ -164,9 +164,22 @@ public class SystemPromptRepository {
             - Every dependency must reference an existing taskId.
             - Never put the same taskId in both dependsOn and optionalDependsOn.
 
+            TASK PRIORITY RULES:
+            Every task must have a priority.
+
+            Available values:
+            - HIGH: urgent or essential task directly related to the user's main request.
+            - NORMAL: standard task with no particular urgency.
+            - LOW: secondary task or additional information that is useful but not essential.
+
+            Guidelines:
+            - Assign HIGH to tasks that are essential to fulfill the user's main request.
+            - Assign NORMAL by default.
+            - Assign LOW only to genuinely secondary tasks.
+            - Do not use priority to represent task dependencies.
+            - Dependencies must always be respected regardless of priority.
 
             IMPORTANT SAFETY RULES:
-
             - Never interpret a question about cancellation as authorization
               to execute a cancellation.
             - Cancellation always requires explicit user confirmation
