@@ -7,16 +7,21 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.tool.ToolCallback;
 
 import com.ilucatero.springai.chat_cs_adv.app.McpToolRegistry;
+import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderToolSet;
+import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv_rag.KnowledgeService;
 
@@ -25,16 +30,12 @@ class KnowledgeAgentTest {
 
     @Mock
     private ChatClient.Builder chatClientBuilder;
-
     @Mock
     private ChatClient chatClient;
-
     @Mock
     private KnowledgeService knowledgeService;
-
     @Mock
     private OrderToolSet orderToolSet;
-
     @Mock
     private McpToolRegistry mcpToolRegistry;
 
@@ -137,5 +138,68 @@ class KnowledgeAgentTest {
         verify(chatClient, never()).prompt();
         verify(orderToolSet, never()).getTools();
         verify(mcpToolRegistry, never()).getToolCallbacks();
+    }
+
+    @Test
+    void shouldIncludeDependencyResultsInLlmSystemPrompt() {
+
+        // Given
+        var promptSpec = mock(ChatClient.ChatClientRequestSpec.class);
+        var userSpec = mock(ChatClient.ChatClientRequestSpec.class);
+        var callResponse = mock(ChatClient.CallResponseSpec.class);
+
+        when(knowledgeService.retrieveContext(anyString()))
+                .thenReturn("Shipping information is available.");
+
+        when(orderToolSet.getTools()).thenReturn(new Object[0]);
+        when(mcpToolRegistry.getToolCallbacks()).thenReturn(new ToolCallback[0]);
+
+        when(chatClient.prompt()).thenReturn(promptSpec);
+        when(promptSpec.system(anyString())).thenReturn(userSpec);
+        when(userSpec.tools(any(Object[].class))).thenReturn(userSpec);
+        when(userSpec.messages(anyList())).thenReturn(userSpec);
+        when(userSpec.user(anyString())).thenReturn(userSpec);
+        when(userSpec.call()).thenReturn(callResponse);
+        when(callResponse.content())
+                .thenReturn("Your order has already been shipped.");
+
+        var orderResult = new AgentResult(
+                "OrderAgent",
+                true,
+                "Order 123 is shipped.",
+                null,
+                null);
+
+        var task = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the shipping situation for order 123.",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of("task-1"),
+                List.of(orderResult));
+
+        // When
+        var result = knowledgeAgent.execute(task);
+
+        // Then
+        assertThat(result.success()).isTrue();
+
+        assertThat(result.response())
+                .contains("already been shipped");
+
+        // Verify that the previous agent's result was included
+        // in the system prompt sent to the LLM.
+        ArgumentCaptor<String> systemPromptCaptor = ArgumentCaptor.forClass(String.class);
+
+        verify(promptSpec).system(systemPromptCaptor.capture());
+
+        assertThat(systemPromptCaptor.getValue())
+                .contains("Information obtained from previously executed agents")
+                .contains("OrderAgent")
+                .contains("SUCCESS")
+                .contains("Order 123 is shipped.");
     }
 }

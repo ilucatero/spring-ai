@@ -156,11 +156,14 @@ class AgentServiceIT {
         when(planningService.createPlan(anyString(), any()))
                 .thenReturn(new AgentPlan(java.util.List.of(
                         new AgentTask(
+                                "task-1",
                                 "session-test",
                                 "Donne-moi les informations de ma commande 123.",
                                 IntentType.ORDER_STATUS,
                                 "123",
-                                null))));
+                                null,
+                                java.util.List.of(),
+                                java.util.List.of()))));
 
         // When
         var response = agentService.executeTask(request);
@@ -194,11 +197,14 @@ class AgentServiceIT {
         when(planningService.createPlan(anyString(), any()))
                 .thenReturn(new AgentPlan(java.util.List.of(
                         new AgentTask(
+                                "task-1",
                                 "session-test",
                                 "Do you offer product exchanges?",
                                 IntentType.GENERAL_QUESTION,
                                 null,
-                                null))));
+                                null,
+                                java.util.List.of(),
+                                java.util.List.of()))));
 
         when(knowledgeService.retrieveContext(anyString()))
                 .thenReturn("");

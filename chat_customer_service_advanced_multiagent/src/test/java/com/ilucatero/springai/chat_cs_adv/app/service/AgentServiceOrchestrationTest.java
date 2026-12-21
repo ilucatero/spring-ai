@@ -31,6 +31,7 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningService;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 
+
 class AgentServiceOrchestrationTest {
 
     private AgentService agentService;
@@ -90,11 +91,14 @@ class AgentServiceOrchestrationTest {
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(
                         new AgentTask(
+                                "task-1",
                                 "session-order",
                                 request.message(),
                                 IntentType.ORDER_STATUS,
                                 "123",
-                                null))));
+                                null,
+                                List.of(),
+                                List.of()))));
 
         when(orderAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -132,11 +136,14 @@ class AgentServiceOrchestrationTest {
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(
                         new AgentTask(
+                                "task-1",
                                 "session-knowledge",
                                 request.message(),
                                 IntentType.GENERAL_QUESTION,
                                 null,
-                                null))));
+                                null,
+                                List.of(),
+                                List.of()))));
 
         when(knowledgeAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -170,11 +177,14 @@ class AgentServiceOrchestrationTest {
         when(planningService.createPlan(anyString(), anyList()))
                 .thenReturn(new AgentPlan(List.of(
                         new AgentTask(
+                                "task-1",
                                 "session-cancellation",
                                 request.message(),
                                 IntentType.CANCEL_ORDER,
                                 "123",
-                                "Customer requested cancellation"))));
+                                "Customer requested cancellation",
+                                List.of(),
+                                List.of()))));
 
         when(cancellationAgent.execute(any(AgentTask.class)))
                 .thenReturn(new AgentResult(
@@ -218,5 +228,4 @@ class AgentServiceOrchestrationTest {
 
         verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
     }
-
 }

@@ -121,17 +121,29 @@ public class SystemPromptRepository {
               Use for general company questions, policies, returns and refunds.
 
             PLANNING RULES:
-
             1. Identify every distinct task required to answer the user's request.
             2. Create one task for each independent request.
             3. A request may require multiple tasks and multiple agents.
             4. Do not create duplicate tasks.
             5. Extract the orderId whenever it is available.
-            6. Extract the cancellation reason when explicitly provided.
+            6. Extract cancellation reason when explicitly provided.
             7. Use null for orderId or reason when unavailable.
             8. Do not invent missing information.
-            9. Preserve the user's original request in the task context.
-            10. Return at least one task for every valid user request.
+            9. For each task, populate userMessage with ONLY the part
+            of the user's request that this task must handle.
+            10. userMessage must be self-contained and understandable
+                by the specialized agent without needing the original request.
+            11. Do not copy the entire original request into every task.
+            12. Return at least one task for every valid user request.
+            13. Assign a unique taskId to every task.
+            14. Use a simple unique identifier such as task-1, task-2, task-3.
+            15. Populate dependsOn with the taskIds of tasks whose results
+                are required before executing the current task.
+            16. Use an empty list when a task has no dependencies.
+            17. Do not create dependencies when tasks are independent.
+            18. Do not create circular dependencies.
+            19. A task may depend only on tasks declared earlier in the plan.
+            20. Ensure every dependsOn entry references an existing taskId.
 
             IMPORTANT SAFETY RULES:
 
@@ -147,22 +159,37 @@ public class SystemPromptRepository {
 
             EXAMPLES:
 
-            User: "What is the status of order 123?"
+            User:"What is the status of order 123?"
             Plan:
-            - ORDER_STATUS, orderId=123
+            - ORDER_STATUS, orderId: 123, userMessage: "What is the status of order 123?"
 
-            User: "What is your return policy?"
+            User:"What is your return policy?"
             Plan:
-            - GENERAL_QUESTION, orderId=null
+            - GENERAL_QUESTION, orderId: null, userMessage: "What is your return policy?"
 
             User: "Cancel order 123"
             Plan:
-            - CANCEL_ORDER, orderId=123
+            - CANCEL_ORDER, orderId=123, userMessage: "Cancel order 123"
 
-            User: "Tell me the status of order 123 and explain your return policy."
+            User:"Tell me status of order 123 and explain your return policy."
             Plan:
-            - ORDER_STATUS, orderId=123
-            - GENERAL_QUESTION, orderId=null
+            - ORDER_STATUS, orderId: 123, userMessage: "Tell me the status of order 123."
+            - GENERAL_QUESTION, orderId: null, userMessage: "Explain your return policy."
+
+            DEPENDENCY EXAMPLES:
+
+            User: "Check the status of order 123 and explain the return policy."
+            Plan:
+            - taskId: task-1, intent: ORDER_STATUS, orderId: 123, userMessage: "Check the status of order 123.",  dependsOn: []
+            - taskId: task-2, intent: GENERAL_QUESTION, orderId: null, userMessage: "Explain the return policy.", dependsOn: []
+
+            User:"Check the status of order 123 and tell me if I can cancel it."
+            Plan:
+            - taskId: task-1, intent: ORDER_STATUS, orderId: 123, userMessage: "Check the status of order 123.", dependsOn: []
+            - taskId: task-2, intent: GENERAL_QUESTION, orderId: 123,
+              userMessage: "Based on the status of order 123, explain whether it can be cancelled.",
+              dependsOn: [task-1]
+
 
             Return only the structured AgentPlan.
             """;
