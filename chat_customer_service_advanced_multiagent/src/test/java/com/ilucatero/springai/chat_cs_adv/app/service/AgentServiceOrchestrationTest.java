@@ -232,6 +232,7 @@ class AgentServiceOrchestrationTest {
         verifyNoInteractions(orderAgent, knowledgeAgent, cancellationAgent);
     }
 
+    @SuppressWarnings("null")
     @Test
     void shouldSynthesizeResponsesWhenMultipleAgentsAreExecuted() {
 

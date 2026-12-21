@@ -17,7 +17,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
@@ -25,8 +24,6 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.model.TaskPriority;
 
 @ExtendWith(MockitoExtension.class)
 class AgentPlanningServiceTest {
-
-    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     @Mock
     private ChatClient.Builder chatClientBuilder;
