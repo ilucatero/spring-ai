@@ -7,7 +7,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Component;
@@ -62,10 +64,7 @@ public class SupervisorAgent {
      * Creates an execution plan and delegates each task
      * to its corresponding specialized agent.
      */
-    public AgentResult execute(
-            String sessionId,
-            String userMessage,
-            List<Message> conversationHistory) {
+    public AgentResult execute(String sessionId, String userMessage, List<Message> conversationHistory) {
 
         try {
             List<Message> history = conversationHistory == null
@@ -101,30 +100,51 @@ public class SupervisorAgent {
                     taskMessage = userMessage;
                 }
 
-                // Retrieve only the results required by this task.
                 List<AgentResult> dependencyResults = plannedTask.dependsOn()
                         .stream()
                         .map(resultsByTaskId::get)
                         .filter(Objects::nonNull)
                         .toList();
 
-                // Rebuild the task with its execution context.
-                AgentTask task = new AgentTask(
-                        plannedTask.taskId(),
-                        sessionId,
-                        taskMessage,
-                        plannedTask.intent(),
-                        plannedTask.orderId(),
-                        plannedTask.reason(),
-                        history,
-                        plannedTask.dependsOn(),
-                        dependencyResults);
+                // Do not execute a task if one of its dependencies failed.
+                Optional<AgentResult> failedDependency = dependencyResults.stream()
+                        .filter(result -> !result.success())
+                        .findFirst();
 
-                AgentResult result = executeTask(task);
+                AgentResult result;
 
-                // Keep the result available for dependent tasks.
+                if (failedDependency.isPresent()) {
+
+                    AgentResult dependency = failedDependency.get();
+
+                    result = new AgentResult(
+                            "SupervisorAgent",
+                            false,
+                            null,
+                            "Task '%s' was skipped because dependency '%s' failed: %s"
+                                    .formatted(
+                                            plannedTask.taskId(),
+                                            dependency.agentName(),
+                                            dependency.error()),
+                            null);
+
+                } else {
+
+                    AgentTask task = new AgentTask(
+                            plannedTask.taskId(),
+                            sessionId,
+                            taskMessage,
+                            plannedTask.intent(),
+                            plannedTask.orderId(),
+                            plannedTask.reason(),
+                            history,
+                            plannedTask.dependsOn(),
+                            dependencyResults);
+
+                    result = executeTask(task);
+                }
+
                 resultsByTaskId.put(plannedTask.taskId(), result);
-
                 results.add(result);
             }
 
@@ -311,24 +331,27 @@ public class SupervisorAgent {
     @SuppressWarnings("null")
     private AgentResult consolidateResults(List<AgentResult> results) {
 
+        boolean success = results.stream()
+                .allMatch(AgentResult::success);
+
         String response = results.stream()
+                .filter(Objects::nonNull)
                 .map(result -> {
                     if (result.success()) {
                         return result.response();
                     }
 
-                    return "An error occurred with "
-                            + result.agentName()
-                            + ": "
-                            + result.error();
+                    return "Agent %s failed: %s".formatted(
+                            result.agentName(),
+                            result.error() == null
+                                    ? "Unknown error"
+                                    : result.error());
                 })
                 .filter(value -> value != null && !value.isBlank())
-                .reduce((first, second) -> first + "\n\n" + second)
-                .orElse("No response could be generated.");
+                .collect(Collectors.joining("\n\n"));
 
-        boolean success = results.stream().allMatch(AgentResult::success);
-
-        var cancellationContext = results.stream()
+        CancellationWorkflowContext cancellationContext = results.stream()
+                .filter(Objects::nonNull)
                 .filter(AgentResult::success)
                 .map(AgentResult::data)
                 .filter(CancellationWorkflowContext.class::isInstance)
@@ -336,11 +359,27 @@ public class SupervisorAgent {
                 .findFirst()
                 .orElse(null);
 
+        String error = success
+                ? null
+                : results.stream()
+                        .filter(Objects::nonNull)
+                        .filter(result -> !result.success())
+                        .map(AgentResult::error)
+                        .filter(Objects::nonNull)
+                        .filter(message -> message.contains("dependency")
+                                && message.contains("failed"))
+                        .findFirst()
+                        .orElse("One or more agents failed.");
+
+        if (success) {
+            error = null;
+        }
+
         return new AgentResult(
                 "SupervisorAgent",
                 success,
                 response,
-                success ? null : "One or more agents failed.",
+                error,
                 new SupervisorExecutionData(results, cancellationContext));
     }
 

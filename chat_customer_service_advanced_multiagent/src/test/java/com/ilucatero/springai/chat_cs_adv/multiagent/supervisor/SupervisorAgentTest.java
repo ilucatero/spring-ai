@@ -747,4 +747,56 @@ class SupervisorAgentTest {
         verify(orderAgent).execute(any(AgentTask.class));
         verify(knowledgeAgent).execute(any(AgentTask.class));
     }
+
+    @Test
+    void shouldSkipTaskWhenDependencyFails() {
+
+        // Given
+        var orderTask = new AgentTask(
+                "task-1",
+                "session-1",
+                "Check order 123",
+                IntentType.ORDER_STATUS,
+                "123",
+                null,
+                List.of(),
+                List.of(),
+                List.of());
+
+        var knowledgeTask = new AgentTask(
+                "task-2",
+                "session-1",
+                "Explain the order situation",
+                IntentType.GENERAL_QUESTION,
+                null,
+                null,
+                List.of(),
+                List.of("task-1"),
+                List.of());
+
+        when(planningService.createPlan(anyString(), anyList()))
+                .thenReturn(new AgentPlan(List.of(orderTask, knowledgeTask)));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenReturn(new AgentResult(
+                        "OrderAgent",
+                        false,
+                        null,
+                        "Order service unavailable",
+                        null));
+
+        // When
+        AgentResult result = supervisorAgent.execute(
+                "session-1",
+                "Check order 123 and explain the situation",
+                List.of());
+
+        // Then
+        verify(orderAgent).execute(any(AgentTask.class));
+        verifyNoInteractions(knowledgeAgent);
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).contains("dependency");
+        assertThat(result.error()).contains("failed");
+    }
 }
