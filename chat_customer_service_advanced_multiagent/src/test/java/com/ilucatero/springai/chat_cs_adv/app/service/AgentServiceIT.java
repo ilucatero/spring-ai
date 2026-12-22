@@ -14,6 +14,7 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningSer
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClientBuilderCustomizer;
 import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -236,32 +237,36 @@ class AgentServiceIT {
     }
 
     @Test
-void shouldRegisterAndInjectMultiAgentComponents() {
+    void shouldRegisterAndInjectMultiAgentComponents() {
 
-    // Given
-    // Spring application context is started.
+        // Given
+        // Spring application context is started.
 
-    // When
-    var supervisorBean = applicationContext.getBean(SupervisorAgent.class);
+        // When
+        var supervisorBean = applicationContext.getBean(SupervisorAgent.class);
+        var chatClientBuilderCustomizers = applicationContext.getBeansOfType(ChatClientBuilderCustomizer.class);
 
-    // Then
-    assertThat(supervisorBean)
-            .isNotNull()
-            .isSameAs(supervisorAgent);
+        // Then
+        assertThat(chatClientBuilderCustomizers).isNotEmpty();
 
-    assertThat(applicationContext.containsBean("agentPlanValidator"))
-            .isTrue();
+        assertThat(supervisorBean)
+                .isNotNull()
+                .isSameAs(supervisorAgent);
 
-    assertThat(applicationContext.containsBean("agentTaskExecutor"))
-            .isTrue();
+        assertThat(applicationContext.containsBean("agentPlanValidator"))
+                .isTrue();
 
-    assertThat(applicationContext.containsBean("agentResultConsolidator"))
-            .isTrue();
+        assertThat(applicationContext.containsBean("agentTaskExecutor"))
+                .isTrue();
 
-    assertThat(multiAgentExecutor)
-            .isNotNull();
+        assertThat(applicationContext.containsBean("agentResultConsolidator"))
+                .isTrue();
 
-    assertThat(multiAgentExecutor.isShutdown())
-            .isFalse();
-}
+        assertThat(multiAgentExecutor)
+                .isNotNull();
+
+        assertThat(multiAgentExecutor.isShutdown())
+                .isFalse();
+
+    }
 }
