@@ -1,7 +1,8 @@
 package com.ilucatero.springai.chat_cs_adv.app.model;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 public record ToolExecutionInfo(
@@ -30,34 +31,40 @@ public record ToolExecutionInfo(
      */
     public static class Recorder {
 
-        private final ThreadLocal<List<ToolExecutionInfo>> currentExecutions = new ThreadLocal<>();
+        private final AtomicReference<List<ToolExecutionInfo>> currentExecutions = new AtomicReference<>();
 
         public void start() {
-            currentExecutions.set(new ArrayList<>());
+            currentExecutions.set(new CopyOnWriteArrayList<>());
         }
 
         public List<ToolExecutionInfo> stop() {
-            List<ToolExecutionInfo> executions = currentExecutions.get();
-            currentExecutions.remove();
-            return executions == null ? List.of() : List.copyOf(executions);
+            List<ToolExecutionInfo> executions = currentExecutions.getAndSet(null);
+
+            return executions == null
+                    ? List.of()
+                    : List.copyOf(executions);
         }
 
         public <T> T record(String toolName, List<String> arguments, Supplier<T> invocation) {
+
             try {
                 T result = invocation.get();
                 add(toolName, arguments, Status.COMPLETED);
                 return result;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException exception) {
                 add(toolName, arguments, Status.FAILED);
-                throw e;
+                throw exception;
             }
         }
 
         private void add(String toolName, List<String> arguments, Status status) {
+
             List<ToolExecutionInfo> executions = currentExecutions.get();
+
             if (executions != null) {
                 executions.add(new ToolExecutionInfo(toolName, arguments, status));
             }
         }
     }
+
 }

@@ -1,5 +1,5 @@
 
-package com.ilucatero.springai.chat_cs_adv.app.service;
+package com.ilucatero.springai.chat_cs_adv.multiagent.supervisor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
+import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,15 +23,14 @@ import com.ilucatero.springai.chat_cs_adv.app.model.IntentType;
 import com.ilucatero.springai.chat_cs_adv.app.model.OrderToolSet;
 import com.ilucatero.springai.chat_cs_adv.app.model.ToolExecutionInfo;
 import com.ilucatero.springai.chat_cs_adv.app.repository.OrderRepository;
+import com.ilucatero.springai.chat_cs_adv.app.service.AgentService;
+import com.ilucatero.springai.chat_cs_adv.app.service.OrderCancellationWorkflowService;
 import com.ilucatero.springai.chat_cs_adv.multiagent.cancellation.CancellationAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.knowledge.KnowledgeAgent;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentPlan;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentResult;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
-import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentPlanningService;
-import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.AgentResponseSynthesizer;
-import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 
 class AgentServiceOrchestrationTest {
 
@@ -66,13 +66,23 @@ class AgentServiceOrchestrationTest {
 
         when(chatMemory.get(anyString())).thenReturn(List.of());
 
-        // Use the real SupervisorAgent.
-        var supervisorAgent = new SupervisorAgent(
-                planningService,
+        AgentPlanValidator planValidator = new AgentPlanValidator();
+        var multiAgentExecutor = Executors.newFixedThreadPool(3);
+
+        var taskExecutor = new AgentTaskExecutor(
                 orderAgent,
                 knowledgeAgent,
                 cancellationAgent,
-                responseSynthesizer);
+                multiAgentExecutor);
+
+        var resultConsolidator = new AgentResultConsolidator(responseSynthesizer);
+
+        // Use the real SupervisorAgent.
+        var supervisorAgent = new SupervisorAgent(
+                planningService,
+                planValidator,
+                taskExecutor,
+                resultConsolidator);
 
         agentService = new AgentService(
                 chatMemory,

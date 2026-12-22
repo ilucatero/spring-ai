@@ -34,6 +34,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
+import org.springframework.context.ApplicationContext;
+import org.springframework.beans.factory.annotation.Qualifier;
+
+import java.util.concurrent.ExecutorService;
+
 @SpringBootTest(properties = {
         "spring.ai.mcp.client.enabled=false",
         "spring.datasource.url=jdbc:h2:mem:agent-service-it;DB_CLOSE_DELAY=-1",
@@ -61,12 +67,17 @@ class AgentServiceIT {
 
     @Autowired
     private AgentService agentService;
-
     @MockitoBean
     private KnowledgeService knowledgeService;
-
     @MockitoBean
     private AgentPlanningService planningService;
+    @Autowired
+    private ApplicationContext applicationContext;
+    @Autowired
+    private SupervisorAgent supervisorAgent;
+    @Autowired
+    @Qualifier("multiAgentExecutor")
+    private ExecutorService multiAgentExecutor;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -223,4 +234,34 @@ class AgentServiceIT {
         wireMock.verify(0, postRequestedFor(
                 urlPathEqualTo("/chat/completions")));
     }
+
+    @Test
+void shouldRegisterAndInjectMultiAgentComponents() {
+
+    // Given
+    // Spring application context is started.
+
+    // When
+    var supervisorBean = applicationContext.getBean(SupervisorAgent.class);
+
+    // Then
+    assertThat(supervisorBean)
+            .isNotNull()
+            .isSameAs(supervisorAgent);
+
+    assertThat(applicationContext.containsBean("agentPlanValidator"))
+            .isTrue();
+
+    assertThat(applicationContext.containsBean("agentTaskExecutor"))
+            .isTrue();
+
+    assertThat(applicationContext.containsBean("agentResultConsolidator"))
+            .isTrue();
+
+    assertThat(multiAgentExecutor)
+            .isNotNull();
+
+    assertThat(multiAgentExecutor.isShutdown())
+            .isFalse();
+}
 }
