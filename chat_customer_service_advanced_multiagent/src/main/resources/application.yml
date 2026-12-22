@@ -26,6 +26,7 @@ spring:
       base-url: ${OPENAI_ENDPOINT}
       api-key: ${OPENAI_API_KEY}
       timeout: ${multi-agent.openai.request-timeout} # TODO: Remove the ChatClientBuilderCustomizer workaround after upgrading to a Spring AI version fixing the timeout regression.
+      max-retries: 0
       chat:
         model: ${OPENAI_MODEL}
     google:

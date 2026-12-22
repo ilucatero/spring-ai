@@ -38,16 +38,19 @@ import static org.mockito.Mockito.when;
 import com.ilucatero.springai.chat_cs_adv.multiagent.supervisor.SupervisorAgent;
 import org.springframework.context.ApplicationContext;
 import org.springframework.beans.factory.annotation.Qualifier;
-
+import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 import java.util.concurrent.ExecutorService;
 
 @SpringBootTest(properties = {
+        "multi-agent.openai.request-timeout=500ms",
+        "spring.ai.openai.timeout=500ms",
+        "spring.ai.openai.max-retries=0",
         "spring.ai.mcp.client.enabled=false",
         "spring.datasource.url=jdbc:h2:mem:agent-service-it;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
+        "spring.jpa.hibernate.ddl-auto=create-drop",
 })
 @Import(AgentServiceIT.NoMcpServerConfiguration.class)
 class AgentServiceIT {
@@ -79,6 +82,8 @@ class AgentServiceIT {
     @Autowired
     @Qualifier("multiAgentExecutor")
     private ExecutorService multiAgentExecutor;
+    @Autowired
+    private OrderAgent orderAgent;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -268,5 +273,81 @@ class AgentServiceIT {
         assertThat(multiAgentExecutor.isShutdown())
                 .isFalse();
 
+    }
+
+    @Test
+    void shouldReturnFailureWhenOpenAiRequestTimesOut() {
+
+        // Given
+        wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
+                .willReturn(aResponse()
+                        .withFixedDelay(2000)
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{}")));
+
+        var task = new AgentTask(
+                "task-timeout",
+                "session-test",
+                "Donne-moi les informations de ma commande 123.",
+                IntentType.ORDER_STATUS,
+                "123",
+                null,
+                java.util.List.of(),
+                java.util.List.of());
+
+        // When
+        var result = orderAgent.execute(task);
+
+        // Then
+        assertThat(result.success()).isFalse();
+        assertThat(result.agentName()).isEqualTo("OrderAgent");
+        assertThat(result.error()).isNotBlank();
+
+        wireMock.verify(1, postRequestedFor(
+                urlPathEqualTo("/chat/completions")));
+    }
+
+    @Test
+    void shouldHandleOpenAiTimeoutDuringAgentOrchestration() {
+
+        // Given
+        wireMock.stubFor(post(urlPathEqualTo("/chat/completions"))
+                .willReturn(aResponse()
+                        .withFixedDelay(2000)
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{}")));
+
+        when(planningService.createPlan(anyString(), any()))
+                .thenReturn(new AgentPlan(java.util.List.of(
+                        new AgentTask(
+                                "task-timeout",
+                                "session-test",
+                                "Donne-moi les informations de ma commande 123.",
+                                IntentType.ORDER_STATUS,
+                                "123",
+                                null,
+                                java.util.List.of(),
+                                java.util.List.of()))));
+
+        var request = new AgentRequest(
+                "Donne-moi les informations de ma commande 123.",
+                null);
+
+        // When
+        var start = System.nanoTime();
+        var response = agentService.executeTask(request);
+        var elapsed = java.time.Duration.ofNanos(System.nanoTime() - start);
+
+        // Then
+        assertThat(response.status())
+                .isNotEqualTo(AgentResponse.Status.COMPLETED);
+
+        assertThat(elapsed)
+                .isLessThan(java.time.Duration.ofSeconds(5));
+
+        wireMock.verify(1, postRequestedFor(
+                urlPathEqualTo("/chat/completions")));
     }
 }
