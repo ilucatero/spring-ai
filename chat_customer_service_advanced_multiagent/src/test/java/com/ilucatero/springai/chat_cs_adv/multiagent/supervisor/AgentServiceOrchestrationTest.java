@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
 
@@ -73,7 +74,8 @@ class AgentServiceOrchestrationTest {
                 orderAgent,
                 knowledgeAgent,
                 cancellationAgent,
-                multiAgentExecutor);
+                multiAgentExecutor,
+                Duration.ofSeconds(30));
 
         var resultConsolidator = new AgentResultConsolidator(responseSynthesizer);
 

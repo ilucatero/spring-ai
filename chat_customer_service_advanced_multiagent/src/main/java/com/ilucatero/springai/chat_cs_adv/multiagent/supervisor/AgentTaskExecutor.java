@@ -23,6 +23,15 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 
+import org.springframework.beans.factory.annotation.Value;
+
+import java.time.Duration;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CancellationException;
+
 @Component
 class AgentTaskExecutor {
 
@@ -30,17 +39,20 @@ class AgentTaskExecutor {
     private final KnowledgeAgent knowledgeAgent;
     private final CancellationAgent cancellationAgent;
     private final ExecutorService multiAgentExecutor;
+    private final Duration executionTimeout;
 
     public AgentTaskExecutor(
             OrderAgent orderAgent,
             KnowledgeAgent knowledgeAgent,
             CancellationAgent cancellationAgent,
-            ExecutorService multiAgentExecutor) {
+            ExecutorService multiAgentExecutor,
+            @Value("${multi-agent.execution-timeout:30s}") Duration executionTimeout) {
 
         this.orderAgent = orderAgent;
         this.knowledgeAgent = knowledgeAgent;
         this.cancellationAgent = cancellationAgent;
         this.multiAgentExecutor = multiAgentExecutor;
+        this.executionTimeout = executionTimeout;
     }
 
     /**
@@ -80,7 +92,7 @@ class AgentTaskExecutor {
                         "No executable task found. The execution plan may contain a dependency cycle.");
             }
 
-            List<CompletableFuture<AgentResult>> futures = new ArrayList<>();
+            List<Future<AgentResult>> futures = new ArrayList<>();
 
             for (AgentTask plannedTask : readyTasks) {
 
@@ -104,15 +116,46 @@ class AgentTaskExecutor {
                         history,
                         resultsByTaskId);
 
-                futures.add(CompletableFuture.supplyAsync(
-                        () -> executeSafely(task),
-                        multiAgentExecutor));
+                futures.add(multiAgentExecutor.submit(() -> executeSafely(task)));
             }
+
+            long deadline = System.nanoTime() + executionTimeout.toNanos();
 
             for (int i = 0; i < readyTasks.size(); i++) {
 
                 AgentTask task = readyTasks.get(i);
-                AgentResult result = futures.get(i).join();
+                Future<AgentResult> future = futures.get(i);
+
+                AgentResult result;
+                try {
+                    if (future.isDone()) {
+                        result = future.get();
+                    } else {
+                        long remainingTime = deadline - System.nanoTime();
+
+                        if (remainingTime <= 0) {
+                            throw new TimeoutException();
+                        }
+
+                        result = future.get(remainingTime, TimeUnit.NANOSECONDS);
+                    }
+
+                } catch (TimeoutException exception) {
+                    future.cancel(true);
+                    result = createFailedResult(task, "Execution timed out after " + executionTimeout);
+
+                } catch (InterruptedException exception) {
+                    future.cancel(true);
+                    Thread.currentThread().interrupt();
+                    result = createFailedResult(task, "Execution was interrupted.");
+
+                } catch (ExecutionException | CancellationException exception) {
+                    result = createFailedResult(
+                            task,
+                            exception.getMessage() == null
+                                    ? "Task execution failed."
+                                    : exception.getMessage());
+                }
 
                 resultsByTaskId.put(task.taskId(), result);
                 results.add(result);
@@ -121,6 +164,15 @@ class AgentTaskExecutor {
         }
 
         return List.copyOf(results);
+    }
+
+    private AgentResult createFailedResult(AgentTask task, String error) {
+        return new AgentResult(
+                getAgentName(task.intent()),
+                false,
+                null,
+                error,
+                null);
     }
 
     private AgentTask prepareTask(
@@ -194,7 +246,6 @@ class AgentTaskExecutor {
      * Delegates a task to its specialized agent.
      */
     private AgentResult executeTask(AgentTask task) {
-
         return switch (task.intent()) {
             case ORDER_STATUS -> orderAgent.execute(task);
             case GENERAL_QUESTION -> knowledgeAgent.execute(task);
@@ -216,7 +267,6 @@ class AgentTaskExecutor {
     private List<AgentTask> orderTasksByDependencies(List<AgentTask> tasks) {
 
         Map<String, AgentTask> tasksById = new HashMap<>();
-
         for (AgentTask task : tasks) {
             tasksById.put(task.taskId(), task);
         }

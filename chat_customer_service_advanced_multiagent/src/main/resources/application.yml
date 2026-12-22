@@ -1,6 +1,9 @@
 server:
   port: 8082
 
+multi-agent:
+  execution-timeout: 30s
+
 spring:
   config:
     import: optional:file:.env[.properties]

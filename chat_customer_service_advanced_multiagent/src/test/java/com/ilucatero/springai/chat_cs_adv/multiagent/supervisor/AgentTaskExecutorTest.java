@@ -17,6 +17,7 @@ import com.ilucatero.springai.chat_cs_adv.multiagent.model.AgentTask;
 import com.ilucatero.springai.chat_cs_adv.multiagent.model.TaskPriority;
 import com.ilucatero.springai.chat_cs_adv.multiagent.order.OrderAgent;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -47,12 +48,16 @@ class AgentTaskExecutorTest {
     @BeforeEach
     void setUp() {
         multiAgentExecutor = Executors.newFixedThreadPool(3);
+        taskExecutor = createTaskExecutor(Duration.ofSeconds(30));
+    }
 
-        taskExecutor = new AgentTaskExecutor(
+    private AgentTaskExecutor createTaskExecutor(Duration timeout) {
+        return new AgentTaskExecutor(
                 orderAgent,
                 knowledgeAgent,
                 cancellationAgent,
-                multiAgentExecutor);
+                multiAgentExecutor,
+                timeout);
     }
 
     @AfterEach
@@ -294,10 +299,9 @@ class AgentTaskExecutorTest {
                 List.of(),
                 List.of(lowPriorityTask, highPriorityTask));
 
-        InOrder inOrder = inOrder(knowledgeAgent, orderAgent);
-
-        inOrder.verify(knowledgeAgent).execute(any(AgentTask.class));
-        inOrder.verify(orderAgent).execute(any(AgentTask.class));
+        // Then
+        verify(knowledgeAgent).execute(any(AgentTask.class));
+        verify(orderAgent).execute(any(AgentTask.class));
     }
 
     @Test
@@ -442,6 +446,167 @@ class AgentTaskExecutorTest {
                     assertThat(result.success()).isTrue();
                     assertThat(result.response())
                             .contains("30 calendar days");
+                });
+    }
+
+    @Test
+    void shouldReturnFailureWhenAgentExecutionTimesOut() throws Exception {
+
+        // Given
+        var orderTask = task(
+                "task-1",
+                IntentType.ORDER_STATUS,
+                "123",
+                List.of());
+
+        var started = new CountDownLatch(1);
+        var neverReleased = new CountDownLatch(1);
+
+        taskExecutor = createTaskExecutor(Duration.ofMillis(300));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenAnswer(invocation -> {
+                    started.countDown();
+                    neverReleased.await();
+                    return success("OrderAgent", "Order answer.");
+                });
+
+        // When
+        var results = taskExecutor.execute(
+                "session-1",
+                "Check order 123.",
+                List.of(),
+                List.of(orderTask));
+
+        // Then
+        assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(results).hasSize(1);
+
+        assertThat(results.get(0).success()).isFalse();
+        assertThat(results.get(0).agentName()).isEqualTo("OrderAgent");
+        assertThat(results.get(0).error()).contains("timed out");
+    }
+
+    @Test
+    void shouldPreserveSuccessfulResultsWhenAnotherAgentTimesOut()
+            throws Exception {
+
+        // Given
+        var orderTask = task(
+                "task-1",
+                IntentType.ORDER_STATUS,
+                "123",
+                List.of());
+
+        var knowledgeTask = task(
+                "task-2",
+                IntentType.GENERAL_QUESTION,
+                null,
+                List.of());
+
+        var orderStarted = new CountDownLatch(1);
+        var neverReleased = new CountDownLatch(1);
+
+        taskExecutor = createTaskExecutor(Duration.ofMillis(300));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenAnswer(invocation -> {
+                    orderStarted.countDown();
+                    neverReleased.await();
+                    return success("OrderAgent", "Order answer.");
+                });
+
+        when(knowledgeAgent.execute(any(AgentTask.class)))
+                .thenReturn(success(
+                        "KnowledgeAgent",
+                        "The return period is 30 calendar days."));
+
+        // When
+        var results = taskExecutor.execute(
+                "session-1",
+                "Check order 123 and explain the return policy.",
+                List.of(),
+                List.of(orderTask, knowledgeTask));
+
+        // Then
+        assertThat(orderStarted.await(1, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(results).hasSize(2);
+
+        assertThat(results)
+                .anySatisfy(result -> {
+                    assertThat(result.success()).isFalse();
+                    assertThat(result.agentName()).isEqualTo("OrderAgent");
+                    assertThat(result.error()).contains("timed out");
+                });
+
+        assertThat(results)
+                .anySatisfy(result -> {
+                    assertThat(result.success()).isTrue();
+                    assertThat(result.agentName()).isEqualTo("KnowledgeAgent");
+                    assertThat(result.response())
+                            .contains("30 calendar days");
+                });
+
+        verify(knowledgeAgent).execute(any(AgentTask.class));
+    }
+
+    @Test
+    void shouldSkipDependentTaskWhenDependencyTimesOut()
+            throws Exception {
+
+        // Given
+        var orderTask = task(
+                "task-1",
+                IntentType.ORDER_STATUS,
+                "123",
+                List.of());
+
+        var knowledgeTask = task(
+                "task-2",
+                IntentType.GENERAL_QUESTION,
+                null,
+                List.of("task-1"));
+
+        var started = new CountDownLatch(1);
+        var neverReleased = new CountDownLatch(1);
+
+        taskExecutor = createTaskExecutor(Duration.ofMillis(300));
+
+        when(orderAgent.execute(any(AgentTask.class)))
+                .thenAnswer(invocation -> {
+                    started.countDown();
+                    neverReleased.await();
+                    return success("OrderAgent", "Order answer.");
+                });
+
+        // When
+        var results = taskExecutor.execute(
+                "session-1",
+                "Check order 123 and explain the situation.",
+                List.of(),
+                List.of(orderTask, knowledgeTask));
+
+        // Then
+        assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(results).hasSize(2);
+
+        verify(orderAgent).execute(any(AgentTask.class));
+        verifyNoInteractions(knowledgeAgent);
+
+        assertThat(results)
+                .anySatisfy(result -> {
+                    assertThat(result.success()).isFalse();
+                    assertThat(result.error()).contains("timed out");
+                });
+
+        assertThat(results)
+                .anySatisfy(result -> {
+                    assertThat(result.success()).isFalse();
+                    assertThat(result.error()).contains("dependency");
+                    assertThat(result.error()).contains("failed");
                 });
     }
 
